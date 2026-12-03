@@ -63,6 +63,18 @@ interface PlaylistDao {
     @Query("SELECT DISTINCT trackId FROM playlist_tracks")
     fun observeAllTrackIdsInPlaylists(): Flow<List<String>>
 
+    @Query(
+        """
+        SELECT DISTINCT t.* FROM tracks t
+        INNER JOIN playlist_tracks pt ON t.id = pt.trackId
+        WHERE pt.playlistId IN (:playlistIds)
+        """,
+    )
+    suspend fun getTracksForPlaylists(playlistIds: List<String>): List<TrackEntity>
+
+    @Query("SELECT DISTINCT playlistId FROM playlist_tracks WHERE playlistId IN (:playlistIds)")
+    suspend fun getSyncedPlaylistIds(playlistIds: List<String>): List<String>
+
     @Upsert
     suspend fun upsertAll(playlists: List<PlaylistEntity>)
 
