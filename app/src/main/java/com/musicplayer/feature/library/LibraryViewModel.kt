@@ -16,6 +16,7 @@ import com.musicplayer.data.worker.OfflineSyncScheduler
 import com.musicplayer.player.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,13 +46,15 @@ data class LibraryUiState(
 
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
-    libraryRepository: LibraryRepository,
+    private val libraryRepository: LibraryRepository,
     private val playlistRepository: PlaylistRepository,
     private val preferencesDataStore: UserPreferencesDataStore,
     private val playbackController: PlaybackController,
     private val offlineStateProvider: OfflineStateProvider,
     private val offlineSyncScheduler: OfflineSyncScheduler,
 ) : ViewModel() {
+
+    private var shuffleLibraryJob: Job? = null
 
     val offlineStatus: StateFlow<OfflineStatus> = offlineStateProvider.offlineStatus
 
@@ -231,8 +234,68 @@ class LibraryViewModel @Inject constructor(
 
     fun onShuffleLibrary() {
         val state = uiState.value
+        val activeFolder = state.activeFolderGroup
         val useDownloadedOnly = state.isOffline || state.selectedFilter == LibraryFilter.DOWNLOADED
-        playbackController.playLibraryShuffle(downloadedOnly = useDownloadedOnly)
+
+        var includeFavorites = false
+        var includeDownloaded = false
+        val playlistIds = LinkedHashSet<String>()
+        val albumIds = LinkedHashSet<String>()
+        val artistIds = LinkedHashSet<String>()
+
+        if (activeFolder != null) {
+            activeFolder.playlists.forEach { playlistIds += it.id }
+        } else {
+            state.items.forEach { item ->
+                when (item) {
+                    is LibraryListItem.BuiltInCollection -> when (item.section) {
+                        LibraryCollectionSection.FAVORITES -> includeFavorites = true
+                        LibraryCollectionSection.DOWNLOADED -> includeDownloaded = true
+                    }
+                    is LibraryListItem.PlaylistFolderItem -> {
+                        item.folder.playlists.forEach { playlistIds += it.id }
+                    }
+                    is LibraryListItem.PlaylistItem -> {
+                        playlistIds += item.playlist.id
+                    }
+                    is LibraryListItem.AlbumItem -> {
+                        albumIds += item.album.id
+                    }
+                    is LibraryListItem.ArtistItem -> {
+                        artistIds += item.artist.id
+                    }
+                }
+            }
+        }
+
+        val contextLabel = when {
+            activeFolder != null -> activeFolder.name
+            state.selectedFilter == LibraryFilter.DOWNLOADED -> "Downloaded"
+            state.selectedFilter == LibraryFilter.PLAYLISTS -> "Playlists"
+            state.selectedFilter == LibraryFilter.ALBUMS -> "Library Albums"
+            state.selectedFilter == LibraryFilter.ARTISTS -> "Library Artists"
+            else -> "Your Library"
+        }
+
+        shuffleLibraryJob?.cancel()
+        shuffleLibraryJob = viewModelScope.launch {
+            val tracks = libraryRepository.getLibraryTracksForItems(
+                includeFavorites = includeFavorites,
+                includeDownloaded = includeDownloaded,
+                playlistIds = playlistIds,
+                albumIds = albumIds,
+                artistIds = artistIds,
+                downloadedOnly = useDownloadedOnly,
+            )
+            if (tracks.isNotEmpty()) {
+                playbackController.playTracks(
+                    tracks = tracks,
+                    startIndex = 0,
+                    shuffle = true,
+                    contextLabel = contextLabel,
+                )
+            }
+        }
     }
 
     fun onCreatePlaylist(name: String, folderName: String? = null) {

@@ -113,12 +113,55 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun shuffleLibraryDelegatesToRollingShuffleWithCorrectScope() = runTest(testDispatcher) {
+    fun shuffleLibraryPlaysOnlyCuratedLibraryItemsAndRespectsFiltersAndOffline() = runTest(testDispatcher) {
         val fakePlayer = FakePlaybackController()
         val offlineProvider = FakeOfflineStateProvider()
         val prefsStore = createPrefsStore("lib_vm_2.preferences_pb", TestScope(UnconfinedTestDispatcher(testScheduler)))
+
+        val favTrack = testTrack("t_fav", albumId = "a_other", artistId = "ar_other", isFavorite = true)
+        val dlTrack = testTrack("t_dl", albumId = "a_dl", artistId = "ar_other", isDownloaded = true)
+        val playlistTrack = testTrack("t_pl", albumId = "a_other", artistId = "ar_other")
+        val folderPlaylistTrack = testTrack("t_folder_pl", albumId = "a_other", artistId = "ar_other")
+        val favAlbumTrack = testTrack("t_fav_album", albumId = "a_fav", artistId = "ar_other")
+        val favArtistTrack = testTrack("t_fav_artist", albumId = "a_other", artistId = "ar_fav")
+        val catalogOnlyTrack = testTrack("t_catalog_only", albumId = "a_catalog", artistId = "ar_catalog")
+
+        val albums = listOf(
+            Album("a_fav", "Fav Album", null, "Artist", 2020, 5, isFavorite = true, dateAdded = 200L, artworkUrl = null),
+            Album("a_dl", "Downloaded Album", null, "Artist", 2021, 5, isFavorite = false, dateAdded = 150L, artworkUrl = null),
+            Album("a_catalog", "Catalog Only Album", null, "Other", 2022, 5, isFavorite = false, dateAdded = 100L, artworkUrl = null),
+        )
+        val artists = listOf(
+            Artist("ar_fav", "Fav Artist", 1, isFavorite = true, artworkUrl = null),
+            Artist("ar_catalog", "Catalog Only Artist", 1, isFavorite = false, artworkUrl = null),
+        )
+        val playlists = listOf(
+            Playlist("p1", "Root Playlist", 1, false, null, folderName = null),
+            Playlist("p2", "Workout Mix", 1, false, null, folderName = "Workout"),
+        )
+        val repo = FakeLibraryRepository(
+            albums = albums,
+            artists = artists,
+            playlists = playlists,
+            favoriteTracks = listOf(favTrack),
+            downloadedTracks = listOf(dlTrack),
+            playlistTracksById = mapOf(
+                "p1" to listOf(playlistTrack),
+                "p2" to listOf(folderPlaylistTrack),
+            ),
+            allTracks = listOf(
+                favTrack,
+                dlTrack,
+                playlistTrack,
+                folderPlaylistTrack,
+                favAlbumTrack,
+                favArtistTrack,
+                catalogOnlyTrack,
+            ),
+        )
+
         val viewModel = LibraryViewModel(
-            libraryRepository = FakeLibraryRepository(emptyList()),
+            libraryRepository = repo,
             playlistRepository = FakePlaylistRepository(),
             preferencesDataStore = prefsStore,
             playbackController = fakePlayer,
@@ -133,37 +176,110 @@ class LibraryViewModelTest {
             val initial = awaitItem()
             assertNull(initial.selectedFilter)
 
+            // 1. Unified Library shuffles ONLY curated Library tracks, never full catalog
             viewModel.onShuffleLibrary()
-            assertEquals(listOf(false), fakePlayer.libraryShuffleCalls)
+            advanceUntilIdle()
+            assertTrue(fakePlayer.libraryShuffleCalls.isEmpty())
+            assertEquals(1, fakePlayer.playTracksCalls.size)
+            val unifiedCall = fakePlayer.playTracksCalls.last()
+            assertTrue(unifiedCall.shuffle)
+            assertEquals("Your Library", unifiedCall.contextLabel)
+            assertEquals(
+                setOf("t_fav", "t_dl", "t_pl", "t_folder_pl", "t_fav_album", "t_fav_artist"),
+                unifiedCall.tracks.map { it.id }.toSet(),
+            )
 
+            // 2. Playlist filter shuffles only playlist tracks
+            viewModel.onFilterSelected(LibraryFilter.PLAYLISTS)
+            awaitItem()
+            viewModel.onShuffleLibrary()
+            advanceUntilIdle()
+            val playlistsCall = fakePlayer.playTracksCalls.last()
+            assertEquals("Playlists", playlistsCall.contextLabel)
+            assertEquals(setOf("t_pl", "t_folder_pl"), playlistsCall.tracks.map { it.id }.toSet())
+
+            // 3. Opening a playlist folder shuffles only playlists inside that folder
+            viewModel.onOpenPlaylistFolder("Workout")
+            awaitItem()
+            viewModel.onShuffleLibrary()
+            advanceUntilIdle()
+            val folderCall = fakePlayer.playTracksCalls.last()
+            assertEquals("Workout", folderCall.contextLabel)
+            assertEquals(setOf("t_folder_pl"), folderCall.tracks.map { it.id }.toSet())
+
+            // 4. Downloaded filter shuffles only downloaded tracks
             viewModel.onFilterSelected(LibraryFilter.DOWNLOADED)
             awaitItem()
             viewModel.onShuffleLibrary()
-            assertEquals(listOf(false, true), fakePlayer.libraryShuffleCalls)
+            advanceUntilIdle()
+            val dlCall = fakePlayer.playTracksCalls.last()
+            assertEquals("Downloaded", dlCall.contextLabel)
+            assertEquals(setOf("t_dl"), dlCall.tracks.map { it.id }.toSet())
 
-            viewModel.onFilterSelected(LibraryFilter.ARTISTS)
+            // 5. Offline mode in unified Library restricts shuffle to downloaded tracks only
+            viewModel.onClearFilter()
             awaitItem()
             offlineProvider.setManualOfflineMode(true)
             awaitItem()
             viewModel.onShuffleLibrary()
-            assertEquals(listOf(false, true, true), fakePlayer.libraryShuffleCalls)
+            advanceUntilIdle()
+            val offlineCall = fakePlayer.playTracksCalls.last()
+            assertEquals(setOf("t_dl"), offlineCall.tracks.map { it.id }.toSet())
+            assertTrue(fakePlayer.libraryShuffleCalls.isEmpty())
+
             cancelAndIgnoreRemainingEvents()
         }
         viewModel.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
         advanceUntilIdle()
     }
 
+    private fun testTrack(
+        id: String,
+        albumId: String?,
+        artistId: String?,
+        isFavorite: Boolean = false,
+        isDownloaded: Boolean = false,
+    ): Track = Track(
+        id = id,
+        title = "Track $id",
+        artistId = artistId,
+        artistName = "Artist",
+        albumId = albumId,
+        albumName = "Album",
+        trackNumber = 1,
+        discNumber = 1,
+        durationMs = 180_000L,
+        container = "flac",
+        codec = "flac",
+        bitrate = 900_000,
+        sampleRate = 44_100,
+        bitDepth = 16,
+        isFavorite = isFavorite,
+        playCount = 0,
+        lastPlayedAt = null,
+        hasLyrics = false,
+        artworkUrl = null,
+        isDownloaded = isDownloaded,
+        localUri = if (isDownloaded) "content://downloads/$id" else null,
+    )
+
     private class FakeLibraryRepository(
         private val albums: List<Album>,
+        private val artists: List<Artist> = emptyList(),
+        private val playlists: List<Playlist> = emptyList(),
+        private val favoriteTracks: List<Track> = emptyList(),
+        private val downloadedTracks: List<Track> = emptyList(),
+        private val playlistTracksById: Map<String, List<Track>> = emptyMap(),
+        private val allTracks: List<Track> = emptyList(),
     ) : LibraryRepository {
         override fun observeRecentlyAddedAlbums(limit: Int): Flow<List<Album>> = flowOf(albums)
         override fun observeRecentlyPlayedTracks(limit: Int): Flow<List<Track>> = flowOf(emptyList())
-        override fun observeFavoriteTracks(): Flow<List<Track>> = flowOf(emptyList())
+        override fun observeFavoriteTracks(): Flow<List<Track>> = flowOf(favoriteTracks)
         override fun observeAllAlbums(): Flow<List<Album>> = flowOf(albums)
-        override fun observeAllArtists(): Flow<List<Artist>> = flowOf(emptyList())
-        override fun observeAllTracks(): Flow<List<Track>> = flowOf(emptyList())
-        override fun observeAllPlaylists(): Flow<List<Playlist>> = flowOf(emptyList())
-        override fun observeDownloadedTracks(): Flow<List<Track>> = flowOf(emptyList())
+        override fun observeAllArtists(): Flow<List<Artist>> = flowOf(artists)
+        override fun observeAllTracks(): Flow<List<Track>> = flowOf(allTracks)
+        override fun observeAllPlaylists(): Flow<List<Playlist>> = flowOf(playlists)
+        override fun observeDownloadedTracks(): Flow<List<Track>> = flowOf(downloadedTracks)
         override fun observeAlbum(albumId: String): Flow<Album?> = flowOf(null)
         override fun observeAlbumTracks(albumId: String): Flow<List<Track>> = flowOf(emptyList())
         override fun observeArtist(artistId: String): Flow<Artist?> = flowOf(null)
@@ -176,6 +292,28 @@ class LibraryViewModelTest {
             downloadedOnly: Boolean,
             excludeTrackIds: Set<String>,
         ): List<Track> = emptyList()
+        override suspend fun getLibraryTracksForItems(
+            includeFavorites: Boolean,
+            includeDownloaded: Boolean,
+            playlistIds: Set<String>,
+            albumIds: Set<String>,
+            artistIds: Set<String>,
+            downloadedOnly: Boolean,
+        ): List<Track> {
+            val collected = LinkedHashMap<String, Track>()
+            if (includeDownloaded) downloadedTracks.forEach { collected.putIfAbsent(it.id, it) }
+            if (includeFavorites) favoriteTracks.forEach { collected.putIfAbsent(it.id, it) }
+            playlistIds.forEach { pid ->
+                playlistTracksById[pid].orEmpty().forEach { collected.putIfAbsent(it.id, it) }
+            }
+            if (albumIds.isNotEmpty()) {
+                allTracks.filter { it.albumId in albumIds }.forEach { collected.putIfAbsent(it.id, it) }
+            }
+            if (artistIds.isNotEmpty()) {
+                allTracks.filter { it.artistId in artistIds }.forEach { collected.putIfAbsent(it.id, it) }
+            }
+            return collected.values.filter { !downloadedOnly || it.isDownloaded }
+        }
         override suspend fun getInstantMix(
             seedKind: com.musicplayer.core.model.InstantMixSeedKind,
             seedId: String?,
@@ -207,8 +345,16 @@ class LibraryViewModelTest {
         override fun triggerPlaylistDownloadSync(playlistId: String) = Unit
     }
 
+    private data class PlayTracksCall(
+        val tracks: List<Track>,
+        val startIndex: Int,
+        val shuffle: Boolean,
+        val contextLabel: String?,
+    )
+
     private class FakePlaybackController : PlaybackController {
         val libraryShuffleCalls = mutableListOf<Boolean>()
+        val playTracksCalls = mutableListOf<PlayTracksCall>()
         override val playbackState: StateFlow<PlaybackState> = MutableStateFlow(PlaybackState())
         override val feedbackMessages: SharedFlow<String> = MutableSharedFlow()
         override fun restorePersistedQueue() = Unit
@@ -217,7 +363,9 @@ class LibraryViewModelTest {
             startIndex: Int,
             shuffle: Boolean,
             contextLabel: String?,
-        ) = Unit
+        ) {
+            playTracksCalls += PlayTracksCall(tracks, startIndex, shuffle, contextLabel)
+        }
         override fun playLibraryShuffle(downloadedOnly: Boolean) {
             libraryShuffleCalls += downloadedOnly
         }

@@ -21,14 +21,32 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE albumId = :albumId ORDER BY COALESCE(discNumber, 1) ASC, COALESCE(trackNumber, 0) ASC, title COLLATE NOCASE ASC")
     suspend fun getByAlbum(albumId: String): List<TrackEntity>
 
+    @Query("SELECT * FROM tracks WHERE albumId IN (:albumIds)")
+    suspend fun getByAlbums(albumIds: List<String>): List<TrackEntity>
+
     @Query(
         "SELECT * FROM tracks WHERE artistId = :artistId OR artistsJson LIKE '%' || :artistId || '%' " +
             "ORDER BY albumName COLLATE NOCASE ASC, COALESCE(discNumber, 1) ASC, COALESCE(trackNumber, 0) ASC",
     )
     fun observeByArtist(artistId: String): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM tracks WHERE artistId = :artistId OR artistsJson LIKE '%' || :artistId || '%'")
+    suspend fun getByArtist(artistId: String): List<TrackEntity>
+
     @Query("SELECT * FROM tracks WHERE isFavorite = 1 ORDER BY title COLLATE NOCASE ASC")
     fun observeFavorites(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE isFavorite = 1 ORDER BY title COLLATE NOCASE ASC")
+    suspend fun getFavoritesSnapshot(): List<TrackEntity>
+
+    @Query(
+        """
+        SELECT t.* FROM tracks t
+        INNER JOIN download_records d ON t.id = d.trackId
+        WHERE d.status = 'COMPLETED' AND d.mediaStoreUri IS NOT NULL AND d.mediaStoreUri != ''
+        """,
+    )
+    suspend fun getDownloadedTracksSnapshot(): List<TrackEntity>
 
     @Query("SELECT * FROM tracks WHERE lastPlayedAt IS NOT NULL ORDER BY lastPlayedAt DESC LIMIT :limit")
     fun observeRecentlyPlayed(limit: Int = 20): Flow<List<TrackEntity>>

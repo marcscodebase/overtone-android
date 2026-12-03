@@ -70,6 +70,15 @@ interface LibraryRepository {
         excludeTrackIds: Set<String> = emptySet(),
     ): List<Track>
 
+    suspend fun getLibraryTracksForItems(
+        includeFavorites: Boolean = false,
+        includeDownloaded: Boolean = false,
+        playlistIds: Set<String> = emptySet(),
+        albumIds: Set<String> = emptySet(),
+        artistIds: Set<String> = emptySet(),
+        downloadedOnly: Boolean = false,
+    ): List<Track>
+
     suspend fun getInstantMix(
         seedKind: InstantMixSeedKind,
         seedId: String? = null,
@@ -290,6 +299,77 @@ class JellyfinLibraryRepository @Inject constructor(
                     imageTag = entity.primaryImageTag,
                 ),
                 downloadRecord = completedDownloads[entity.id],
+            )
+        }
+    }
+
+    override suspend fun getLibraryTracksForItems(
+        includeFavorites: Boolean,
+        includeDownloaded: Boolean,
+        playlistIds: Set<String>,
+        albumIds: Set<String>,
+        artistIds: Set<String>,
+        downloadedOnly: Boolean,
+    ): List<Track> = withContext(ioDispatcher) {
+        if (!includeFavorites &&
+            !includeDownloaded &&
+            playlistIds.isEmpty() &&
+            albumIds.isEmpty() &&
+            artistIds.isEmpty()
+        ) {
+            return@withContext emptyList()
+        }
+
+        val collected = LinkedHashMap<String, com.musicplayer.core.database.entity.TrackEntity>()
+        if (includeDownloaded) {
+            trackDao.getDownloadedTracksSnapshot().forEach { collected.putIfAbsent(it.id, it) }
+        }
+        if (includeFavorites) {
+            trackDao.getFavoritesSnapshot().forEach { collected.putIfAbsent(it.id, it) }
+        }
+        if (playlistIds.isNotEmpty()) {
+            val playlistIdList = playlistIds.toList()
+            if (!downloadedOnly) {
+                val syncedIds = playlistIdList.chunked(SQLITE_IN_CHUNK_SIZE)
+                    .flatMap { playlistDao.getSyncedPlaylistIds(it) }
+                    .toSet()
+                val unsyncedIds = playlistIdList.filterNot { it in syncedIds }
+                for (playlistId in unsyncedIds) {
+                    val entity = playlistDao.getByIdSnapshot(playlistId)
+                    if (entity != null && entity.trackCount > 0) {
+                        syncPlaylistTracks(playlistId)
+                    }
+                }
+            }
+            playlistIdList.chunked(SQLITE_IN_CHUNK_SIZE).forEach { chunk ->
+                playlistDao.getTracksForPlaylists(chunk).forEach { collected.putIfAbsent(it.id, it) }
+            }
+        }
+        if (albumIds.isNotEmpty()) {
+            albumIds.toList().chunked(SQLITE_IN_CHUNK_SIZE).forEach { chunk ->
+                trackDao.getByAlbums(chunk).forEach { collected.putIfAbsent(it.id, it) }
+            }
+        }
+        if (artistIds.isNotEmpty()) {
+            for (artistId in artistIds) {
+                trackDao.getByArtist(artistId).forEach { collected.putIfAbsent(it.id, it) }
+            }
+        }
+        if (collected.isEmpty()) return@withContext emptyList()
+
+        val completedDownloads = downloadDao.getCompletedRecords().associateBy { it.trackId }
+        collected.values.mapNotNull { entity ->
+            val downloadRecord = completedDownloads[entity.id]
+            if (downloadedOnly && (downloadRecord == null || downloadRecord.mediaStoreUri.isNullOrBlank())) {
+                return@mapNotNull null
+            }
+            entity.toDomain(
+                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
+                    trackId = entity.id,
+                    albumId = entity.albumId,
+                    imageTag = entity.primaryImageTag,
+                ),
+                downloadRecord = downloadRecord,
             )
         }
     }
@@ -828,5 +908,6 @@ class JellyfinLibraryRepository @Inject constructor(
         private const val PAGE_SIZE = 500
         private const val SEARCH_LIMIT = 60
         private const val MAX_EXCLUDE_OVERSAMPLE = 1_500
+        private const val SQLITE_IN_CHUNK_SIZE = 500
     }
 }
