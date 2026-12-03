@@ -1,5 +1,6 @@
 package com.musicplayer.feature.library.playlist
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,12 +20,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -318,7 +323,16 @@ fun AddToPlaylistSheet(
     var favoriteSelected by remember(track.id, initialIsFavorite) { mutableStateOf(initialIsFavorite) }
     var selectedPlaylistIds by remember(track.id) { mutableStateOf(initialPlaylistIds) }
     var syncedInitialMembership by remember(track.id) { mutableStateOf(false) }
+    var activeFolderName by remember(track.id) { mutableStateOf<String?>(null) }
     val existingFolders = remember(playlists) { PlaylistFolderCodec.distinctFolderNames(playlists) }
+    val menuState = remember(playlists, selectedPlaylistIds, activeFolderName) {
+        AddToPlaylistMenuBuilder.build(
+            playlists = playlists,
+            selectedPlaylistIds = selectedPlaylistIds,
+            activeFolderName = activeFolderName,
+        )
+    }
+    val activeFolder = menuState.activeFolder
 
     LaunchedEffect(track.id, initialPlaylistIds) {
         if (!syncedInitialMembership && initialPlaylistIds.isNotEmpty()) {
@@ -327,11 +341,23 @@ fun AddToPlaylistSheet(
         }
     }
 
+    val togglePlaylist: (String) -> Unit = { playlistId ->
+        selectedPlaylistIds = if (playlistId in selectedPlaylistIds) {
+            selectedPlaylistIds - playlistId
+        } else {
+            selectedPlaylistIds + playlistId
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
+        BackHandler(enabled = activeFolder != null) {
+            activeFolderName = null
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -366,14 +392,56 @@ fun AddToPlaylistSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            if (activeFolder != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable { activeFolderName = null }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.playlist_picker_folder_back),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOpen,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeFolder.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val count = activeFolder.playlists.size
+                        Text(
+                            text = "$count playlist${if (count == 1) "" else "s"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(bottom = 6.dp))
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(290.dp),
+                    .heightIn(min = 240.dp, max = 360.dp),
                 contentPadding = PaddingValues(bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (showFavoriteRow) {
+                if (showFavoriteRow && activeFolder == null) {
                     item(key = "favorites_row") {
                         Row(
                             modifier = Modifier
@@ -428,65 +496,73 @@ fun AddToPlaylistSheet(
                     }
                 }
 
-                items(items = playlists, key = { it.id }) { playlist ->
-                    val isChecked = playlist.id in selectedPlaylistIds
-                    val subtitle = listOfNotNull(
-                        playlist.folderName,
-                        "${playlist.trackCount} songs",
-                    ).joinToString(" • ")
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable {
-                                selectedPlaylistIds = if (isChecked) {
-                                    selectedPlaylistIds - playlist.id
-                                } else {
-                                    selectedPlaylistIds + playlist.id
-                                }
-                            }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ArtworkCard(
-                            imageUrl = playlist.artworkUrl,
-                            contentDescription = playlist.name,
-                            fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic,
-                            fallbackIconSize = 20.dp,
-                            modifier = Modifier.size(44.dp),
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = playlist.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(
-                            imageVector = if (isChecked) {
-                                Icons.Rounded.CheckCircle
-                            } else {
-                                Icons.Rounded.RadioButtonUnchecked
-                            },
-                            contentDescription = null,
-                            tint = if (isChecked) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                if (menuState.addedPlaylists.isNotEmpty()) {
+                    item(key = "added_playlists_header") {
+                        Text(
+                            text = stringResource(R.string.playlist_picker_saved_section),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
                         )
                     }
+                    items(
+                        items = menuState.addedPlaylists,
+                        key = { it.id },
+                    ) { playlist ->
+                        AddToPlaylistRow(
+                            playlist = playlist,
+                            isChecked = true,
+                            showFolderTag = activeFolder == null,
+                            onClick = { togglePlaylist(playlist.id) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
+
+                if (menuState.showSeparator) {
+                    item(key = "added_playlists_separator") {
+                        Column {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            Text(
+                                text = stringResource(
+                                    if (menuState.folders.isNotEmpty()) {
+                                        R.string.playlist_picker_folders_and_playlists_section
+                                    } else {
+                                        R.string.playlist_picker_other_section
+                                    },
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 2.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (menuState.folders.isNotEmpty()) {
+                    items(
+                        items = menuState.folders,
+                        key = { "folder:${it.folder.name.lowercase()}" },
+                    ) { entry ->
+                        AddToPlaylistFolderRow(
+                            entry = entry,
+                            onClick = { activeFolderName = entry.folder.name },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
+
+                items(
+                    items = menuState.remainingPlaylists,
+                    key = { it.id },
+                ) { playlist ->
+                    AddToPlaylistRow(
+                        playlist = playlist,
+                        isChecked = false,
+                        showFolderTag = activeFolder == null,
+                        onClick = { togglePlaylist(playlist.id) },
+                        modifier = Modifier.animateItem(),
+                    )
                 }
             }
 
@@ -506,11 +582,138 @@ fun AddToPlaylistSheet(
     if (showCreateDialog) {
         CreatePlaylistDialog(
             existingFolders = existingFolders,
+            initialFolder = activeFolder?.name,
             onDismiss = { showCreateDialog = false },
             onConfirm = { name, folderName ->
                 showCreateDialog = false
                 onCreateNewWithTrack(name, folderName)
             },
+        )
+    }
+}
+
+@Composable
+private fun AddToPlaylistRow(
+    playlist: Playlist,
+    isChecked: Boolean,
+    showFolderTag: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val subtitle = listOfNotNull(
+        playlist.folderName.takeIf { showFolderTag },
+        "${playlist.trackCount} songs",
+    ).joinToString(" • ")
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtworkCard(
+            imageUrl = playlist.artworkUrl,
+            contentDescription = playlist.name,
+            fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic,
+            fallbackIconSize = 20.dp,
+            modifier = Modifier.size(44.dp),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = playlist.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = if (isChecked) {
+                Icons.Rounded.CheckCircle
+            } else {
+                Icons.Rounded.RadioButtonUnchecked
+            },
+            contentDescription = null,
+            tint = if (isChecked) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddToPlaylistFolderRow(
+    entry: AddToPlaylistFolderEntry,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val count = entry.totalPlaylistCount
+    val countLabel = "$count playlist${if (count == 1) "" else "s"}"
+    val subtitle = if (entry.selectedCount > 0) {
+        "${entry.selectedCount} saved • $countLabel"
+    } else {
+        countLabel
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(MaterialTheme.shapes.extraSmall)
+                .background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.folder.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (entry.selectedCount > 0) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
