@@ -114,8 +114,8 @@ class ReplayGainAudioProcessor @Inject constructor() : BaseAudioProcessor() {
         val outputBuffer = replaceOutputBuffer(remaining)
         val target = targetGain
 
-        // Bit-exact fast path when ReplayGain is Off (gain == 1.0) and ramp has settled
-        if (abs(target - 1f) < GAIN_EPSILON && abs(smoothedGain - 1f) < GAIN_EPSILON) {
+        // Bit-exact fast path when bypassed or ReplayGain is Off (gain == 1.0) and ramp has settled
+        if (bypassAll || (abs(target - 1f) < GAIN_EPSILON && abs(smoothedGain - 1f) < GAIN_EPSILON)) {
             smoothedGain = 1f
             outputBuffer.put(inputBuffer)
             outputBuffer.flip()
