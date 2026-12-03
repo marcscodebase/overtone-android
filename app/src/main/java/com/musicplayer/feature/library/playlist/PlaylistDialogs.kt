@@ -1,24 +1,34 @@
 package com.musicplayer.feature.library.playlist
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -31,6 +41,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -39,29 +50,39 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.musicplayer.R
 import com.musicplayer.core.designsystem.component.ArtworkCard
 import com.musicplayer.core.model.Playlist
 import com.musicplayer.core.model.PlaylistFolderCodec
 import com.musicplayer.core.model.Track
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun PlaylistNameDialog(
@@ -318,7 +339,6 @@ fun AddToPlaylistSheet(
     onConfirm: (isFavorite: Boolean, selectedPlaylistIds: Set<String>) -> Unit,
     onCreateNewWithTrack: (name: String, folderName: String?) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var favoriteSelected by remember(track.id, initialIsFavorite) { mutableStateOf(initialIsFavorite) }
     var selectedPlaylistIds by remember(track.id) { mutableStateOf(initialPlaylistIds) }
@@ -333,6 +353,9 @@ fun AddToPlaylistSheet(
         )
     }
     val activeFolder = menuState.activeFolder
+    val scope = rememberCoroutineScope()
+    val dragOffsetY = remember { Animatable(0f) }
+    val dismissThresholdPx = with(LocalDensity.current) { 96.dp.toPx() }
 
     LaunchedEffect(track.id, initialPlaylistIds) {
         if (!syncedInitialMembership && initialPlaylistIds.isNotEmpty()) {
@@ -349,233 +372,326 @@ fun AddToPlaylistSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+    // Use a Dialog-backed bottom sheet so ONLY the top drag handle / title area can swipe-dismiss
+    // the sheet; scrolling or fast-flinging anywhere in the playlist list can never drag or close it.
+    Dialog(
+        onDismissRequest = {
+            if (activeFolder != null) {
+                activeFolderName = null
+            } else {
+                onDismiss()
+            }
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
-        BackHandler(enabled = activeFolder != null) {
-            activeFolderName = null
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.setDimAmount(0f)
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp),
-        ) {
-            Text(
-                text = stringResource(
-                    if (showFavoriteRow) R.string.playlist_save_to else R.string.playlist_add_to,
-                ),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Scrim background: tapping outside the sheet dismisses it
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(BottomSheetDefaults.ScrimColor)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "${track.title} • ${track.artistName}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(14.dp))
 
-            FilledTonalButton(
-                onClick = { showCreateDialog = true },
-                modifier = Modifier.fillMaxWidth(),
+            Surface(
+                shape = BottomSheetDefaults.ExpandedShape,
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = BottomSheetDefaults.SheetMaxWidth)
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.playlist_create_new))
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (activeFolder != null) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable { activeFolderName = null }
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .navigationBarsPadding(),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.playlist_picker_folder_back),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    // Dedicated top drag-to-dismiss zone (drag handle + title + track subtitle,
+                    // strictly above New Playlist / Favorites).
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .draggable(
+                                state = rememberDraggableState { delta ->
+                                    scope.launch {
+                                        dragOffsetY.snapTo((dragOffsetY.value + delta).coerceAtLeast(0f))
+                                    }
+                                },
+                                orientation = Orientation.Vertical,
+                                onDragStopped = { velocity ->
+                                    if (dragOffsetY.value > dismissThresholdPx || velocity > 1_200f) {
+                                        onDismiss()
+                                    } else {
+                                        scope.launch {
+                                            dragOffsetY.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                            .padding(horizontal = 20.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BottomSheetDefaults.DragHandle()
+                        }
                         Text(
-                            text = activeFolder.name,
-                            style = MaterialTheme.typography.titleSmall,
+                            text = stringResource(
+                                if (showFavoriteRow) R.string.playlist_save_to else R.string.playlist_add_to,
+                            ),
+                            style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "${track.title} • ${track.artistName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val count = activeFolder.playlists.size
-                        Text(
-                            text = "$count playlist${if (count == 1) "" else "s"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Spacer(modifier = Modifier.height(14.dp))
                     }
-                }
-                HorizontalDivider(modifier = Modifier.padding(bottom = 6.dp))
-            }
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 240.dp, max = 360.dp),
-                contentPadding = PaddingValues(bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (showFavoriteRow && activeFolder == null) {
-                    item(key = "favorites_row") {
-                        Row(
+                    FilledTonalButton(
+                        onClick = { showCreateDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.playlist_create_new))
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (activeFolder != null) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable { favoriteSelected = !favoriteSelected }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .padding(horizontal = 20.dp),
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(MaterialTheme.shapes.extraSmall)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center,
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { activeFolderName = null }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Favorite,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = stringResource(R.string.playlist_picker_folder_back),
+                                    tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(22.dp),
                                 )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.home_favorites),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
                                 )
-                                Text(
-                                    text = stringResource(R.string.playlist_liked_songs_subtitle),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = activeFolder.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val count = activeFolder.playlists.size
+                                    Text(
+                                        text = "$count playlist${if (count == 1) "" else "s"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
-                            Icon(
-                                imageVector = if (favoriteSelected) {
-                                    Icons.Rounded.CheckCircle
-                                } else {
-                                    Icons.Rounded.RadioButtonUnchecked
-                                },
-                                contentDescription = null,
-                                tint = if (favoriteSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                    }
-                }
-
-                if (menuState.addedPlaylists.isNotEmpty()) {
-                    item(key = "added_playlists_header") {
-                        Text(
-                            text = stringResource(R.string.playlist_picker_saved_section),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
-                        )
-                    }
-                    items(
-                        items = menuState.addedPlaylists,
-                        key = { it.id },
-                    ) { playlist ->
-                        AddToPlaylistRow(
-                            playlist = playlist,
-                            isChecked = true,
-                            showFolderTag = activeFolder == null,
-                            onClick = { togglePlaylist(playlist.id) },
-                            modifier = Modifier.animateItem(),
-                        )
-                    }
-                }
-
-                if (menuState.showSeparator) {
-                    item(key = "added_playlists_separator") {
-                        Column {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                            Text(
-                                text = stringResource(
-                                    if (menuState.folders.isNotEmpty()) {
-                                        R.string.playlist_picker_folders_and_playlists_section
-                                    } else {
-                                        R.string.playlist_picker_other_section
-                                    },
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 2.dp),
-                            )
+                            HorizontalDivider(modifier = Modifier.padding(bottom = 6.dp))
                         }
                     }
-                }
 
-                if (menuState.folders.isNotEmpty()) {
-                    items(
-                        items = menuState.folders,
-                        key = { "folder:${it.folder.name.lowercase()}" },
-                    ) { entry ->
-                        AddToPlaylistFolderRow(
-                            entry = entry,
-                            onClick = { activeFolderName = entry.folder.name },
-                            modifier = Modifier.animateItem(),
-                        )
+                    // Recreate LazyColumn + LazyItemAnimator when navigating between root and a folder so
+                    // disappearing folder items never overlap with newly composed root items.
+                    key(activeFolder?.name) {
+                        val listState = rememberLazyListState()
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 240.dp, max = 360.dp),
+                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (showFavoriteRow && activeFolder == null) {
+                                item(key = "favorites_row") {
+                                    Column(modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(MaterialTheme.shapes.small)
+                                                .clickable { favoriteSelected = !favoriteSelected }
+                                                .padding(vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(MaterialTheme.shapes.extraSmall)
+                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Favorite,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = stringResource(R.string.home_favorites),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.playlist_liked_songs_subtitle),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = if (favoriteSelected) {
+                                                    Icons.Rounded.CheckCircle
+                                                } else {
+                                                    Icons.Rounded.RadioButtonUnchecked
+                                                },
+                                                contentDescription = null,
+                                                tint = if (favoriteSelected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            )
+                                        }
+                                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                                    }
+                                }
+                            }
+
+                            if (menuState.addedPlaylists.isNotEmpty()) {
+                                item(key = "added_playlists_header") {
+                                    Text(
+                                        text = stringResource(R.string.playlist_picker_saved_section),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(top = 2.dp, bottom = 2.dp)
+                                            .animateItem(fadeInSpec = null, fadeOutSpec = null),
+                                    )
+                                }
+                                items(
+                                    items = menuState.addedPlaylists,
+                                    key = { it.id },
+                                ) { playlist ->
+                                    AddToPlaylistRow(
+                                        playlist = playlist,
+                                        isChecked = true,
+                                        showFolderTag = activeFolder == null,
+                                        onClick = { togglePlaylist(playlist.id) },
+                                        modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
+                                    )
+                                }
+                            }
+
+                            if (menuState.showSeparator) {
+                                item(key = "added_playlists_separator") {
+                                    Column(modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
+                                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                                        Text(
+                                            text = stringResource(
+                                                if (menuState.folders.isNotEmpty()) {
+                                                    R.string.playlist_picker_folders_and_playlists_section
+                                                } else {
+                                                    R.string.playlist_picker_other_section
+                                                },
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(bottom = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (menuState.folders.isNotEmpty()) {
+                                items(
+                                    items = menuState.folders,
+                                    key = { "folder:${it.folder.name.lowercase()}" },
+                                ) { entry ->
+                                    AddToPlaylistFolderRow(
+                                        entry = entry,
+                                        onClick = { activeFolderName = entry.folder.name },
+                                        modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
+                                    )
+                                }
+                            }
+
+                            items(
+                                items = menuState.remainingPlaylists,
+                                key = { it.id },
+                            ) { playlist ->
+                                AddToPlaylistRow(
+                                    playlist = playlist,
+                                    isChecked = false,
+                                    showFolderTag = activeFolder == null,
+                                    onClick = { togglePlaylist(playlist.id) },
+                                    modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
+                                )
+                            }
+                        }
                     }
-                }
 
-                items(
-                    items = menuState.remainingPlaylists,
-                    key = { it.id },
-                ) { playlist ->
-                    AddToPlaylistRow(
-                        playlist = playlist,
-                        isChecked = false,
-                        showFolderTag = activeFolder == null,
-                        onClick = { togglePlaylist(playlist.id) },
-                        modifier = Modifier.animateItem(),
-                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = { onConfirm(favoriteSelected, selectedPlaylistIds) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .height(48.dp),
+                    ) {
+                        Text(stringResource(R.string.action_done))
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(
-                onClick = { onConfirm(favoriteSelected, selectedPlaylistIds) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-            ) {
-                Text(stringResource(R.string.action_done))
-            }
-            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 
