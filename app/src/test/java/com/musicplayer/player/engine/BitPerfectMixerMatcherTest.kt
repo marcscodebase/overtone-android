@@ -110,4 +110,28 @@ class BitPerfectMixerMatcherTest {
         processor.configure(pcm16)
         assertFalse(processor.isActive)
     }
+
+    @Test
+    fun replayGainProcessorPassesSamplesBitExactWhenBypassToggledOnMidStream() {
+        val processor = ReplayGainAudioProcessor()
+        val pcm16 = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT)
+
+        processor.setBypass(false)
+        processor.setTargetGain(0.5f)
+        processor.configure(pcm16)
+        processor.flush()
+
+        // Toggle bypass on before a reconfigure occurs: queueInput must still copy bit-exact
+        processor.setBypass(true)
+        val input = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        input.putShort(12345).putShort(-23456).putShort(777).putShort(-888)
+        input.flip()
+
+        processor.queueInput(input)
+        val output = processor.output
+        assertEquals(12345.toShort(), output.short)
+        assertEquals((-23456).toShort(), output.short)
+        assertEquals(777.toShort(), output.short)
+        assertEquals((-888).toShort(), output.short)
+    }
 }

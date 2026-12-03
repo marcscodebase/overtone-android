@@ -35,15 +35,19 @@ import com.musicplayer.data.repository.SyncRepository
 import com.musicplayer.player.PlaybackController
 import com.musicplayer.player.PlaybackOkHttpClient
 import com.musicplayer.player.engine.AudioOutputMonitor
+import com.musicplayer.player.engine.ReconfigurableAudioSink
 import com.musicplayer.player.engine.ReplayGainAudioProcessor
 import com.musicplayer.player.engine.ReplayGainMath
 import com.musicplayer.player.engine.UsbBitPerfectController
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -52,6 +56,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 
@@ -90,6 +95,11 @@ class MusicPlaybackService : MediaLibraryService() {
 
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var exoPlayer: ExoPlayer? = null
+    private var reconfigurableAudioSink: ReconfigurableAudioSink? = null
+    private var audioTrackRecreateJob: Job? = null
+    private var audioTrackRecreateGeneration: Long = 0L
+    private var pendingBitPerfectResume: Boolean = false
+    private var isInternallyPausingForAudioSwitch: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -106,7 +116,7 @@ class MusicPlaybackService : MediaLibraryService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink {
-                return DefaultAudioSink.Builder(context)
+                val defaultSink = DefaultAudioSink.Builder(context)
                     // Keep integer 16/24/32-bit PCM intact so Android 14+ Bit-Perfect USB DAC
                     // mixer matching works on 24-bit/32-bit Hi-Res streams without float conversion.
                     .setEnableFloatOutput(false)
@@ -127,6 +137,9 @@ class MusicPlaybackService : MediaLibraryService() {
                         )
                     }
                     .build()
+                return ReconfigurableAudioSink(defaultSink).also {
+                    reconfigurableAudioSink = it
+                }
             }
         }
 
@@ -155,6 +168,12 @@ class MusicPlaybackService : MediaLibraryService() {
                     }
                     if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
                         usbBitPerfectController.clear()
+                    }
+                }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (!playWhenReady && !isInternallyPausingForAudioSwitch) {
+                        pendingBitPerfectResume = false
                     }
                 }
             },
@@ -346,16 +365,64 @@ class MusicPlaybackService : MediaLibraryService() {
 
     private fun recreateAudioTrackForActiveItem() {
         val player = exoPlayer ?: return
-        if (player.mediaItemCount == 0 || player.playbackState == Player.STATE_IDLE) return
-        val index = player.currentMediaItemIndex
-        val positionMs = player.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = player.playWhenReady
-        player.stop()
-        player.prepare()
-        if (index in 0 until player.mediaItemCount) {
-            player.seekTo(index, positionMs)
+        val sink = reconfigurableAudioSink ?: return
+        if (player.mediaItemCount == 0 ||
+            player.playbackState == Player.STATE_IDLE ||
+            player.playbackState == Player.STATE_ENDED
+        ) {
+            return
         }
-        player.playWhenReady = wasPlaying
+
+        val shouldResumeAfter = player.playWhenReady || pendingBitPerfectResume
+        val generation = ++audioTrackRecreateGeneration
+        audioTrackRecreateJob?.cancel()
+        pendingBitPerfectResume = shouldResumeAfter
+
+        audioTrackRecreateJob = serviceScope.launch {
+            try {
+                if (player.playWhenReady) {
+                    isInternallyPausingForAudioSwitch = true
+                    try {
+                        player.playWhenReady = false
+                    } finally {
+                        isInternallyPausingForAudioSwitch = false
+                    }
+                }
+
+                // Flush & reconfigure the AudioSink directly on ExoPlayer's playback thread so the
+                // AudioTrack is recreated with the new Android 14+ mixer attributes without
+                // stopping ExoPlayer, resetting position, or tearing down the MediaSource/SeekMap.
+                val flushComplete = CompletableDeferred<Unit>()
+                player.createMessage { _, _ ->
+                    try {
+                        sink.reconfigureForAudioPathSwitch()
+                    } finally {
+                        flushComplete.complete(Unit)
+                    }
+                }.send()
+                withTimeoutOrNull(AUDIO_SINK_RECONFIGURE_TIMEOUT_MS) {
+                    flushComplete.await()
+                }
+
+                // DefaultAudioSink releases the old AudioTrack asynchronously after its 20 ms
+                // volume-ramp delay; let AudioPolicyManager tear down the old USB mixer path
+                // cleanly before resuming and opening the new AudioTrack.
+                delay(AUDIO_TRACK_RELEASE_SETTLE_MS)
+            } finally {
+                if (generation == audioTrackRecreateGeneration) {
+                    val resume = pendingBitPerfectResume
+                    pendingBitPerfectResume = false
+                    if (resume &&
+                        exoPlayer === player &&
+                        player.mediaItemCount > 0 &&
+                        player.playbackState != Player.STATE_IDLE &&
+                        player.playbackState != Player.STATE_ENDED
+                    ) {
+                        player.playWhenReady = true
+                    }
+                }
+            }
+        }
     }
 
     private data class AudioProcessingConfig(
@@ -380,6 +447,9 @@ class MusicPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        audioTrackRecreateJob?.cancel()
+        audioTrackRecreateJob = null
+        reconfigurableAudioSink = null
         usbBitPerfectController.clear()
         serviceScope.cancel()
         mediaLibrarySession?.run {
@@ -394,5 +464,7 @@ class MusicPlaybackService : MediaLibraryService() {
     companion object {
         private const val ACTION_TOGGLE_FAVORITE = "io.saier.overtone.action.TOGGLE_FAVORITE"
         private val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
+        private const val AUDIO_SINK_RECONFIGURE_TIMEOUT_MS = 500L
+        private const val AUDIO_TRACK_RELEASE_SETTLE_MS = 50L
     }
 }
