@@ -205,6 +205,10 @@
     <string name="settings_low_quality_bitrate">Low Quality Streaming Bitrate</string>
     <string name="playlist_save_to">Save to Favorites &amp; Playlists</string>
     <string name="playlist_liked_songs_subtitle">Saved to your Jellyfin Favorites</string>
+    <string name="playlist_picker_saved_section">Saved in</string>
+    <string name="playlist_picker_other_section">Playlists</string>
+    <string name="playlist_picker_folders_and_playlists_section">Folders &amp; Playlists</string>
+    <string name="playlist_picker_folder_back">Back to all playlists</string>
     <string name="action_done">Done</string>
     <string name="playlist_folder_label">Folder (optional)</string>
     <string name="playlist_folder_placeholder">e.g. Workout, Genres</string>
