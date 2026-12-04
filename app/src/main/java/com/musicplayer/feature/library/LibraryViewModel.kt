@@ -35,6 +35,7 @@ data class LibraryUiState(
     val items: List<LibraryListItem> = emptyList(),
     val playlistFolders: List<PlaylistFolderGroup> = emptyList(),
     val offlineStatus: OfflineStatus = OfflineStatus(),
+    val isRefreshing: Boolean = false,
 ) {
     val isOffline: Boolean get() = offlineStatus.isOffline
 
@@ -119,7 +120,8 @@ class LibraryViewModel @Inject constructor(
     val uiState: StateFlow<LibraryUiState> = combine(
         curatedSourcesFlow,
         controlsFlow,
-    ) { sources, controls ->
+        libraryRepository.isSyncing,
+    ) { sources, controls, syncing ->
         val (folders, rootPlaylists) = PlaylistFolderCodec.groupPlaylists(sources.playlists)
         val builtItems = LibraryListBuilder.build(
             favoriteTrackCount = sources.favoriteTrackCount,
@@ -144,6 +146,7 @@ class LibraryViewModel @Inject constructor(
             items = builtItems,
             playlistFolders = folders,
             offlineStatus = controls.offlineStatus,
+            isRefreshing = syncing,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -170,6 +173,12 @@ class LibraryViewModel @Inject constructor(
         val pinnedKeys: List<String>,
         val offlineStatus: OfflineStatus,
     )
+
+    fun refreshLibrary() {
+        viewModelScope.launch {
+            libraryRepository.syncLibrary()
+        }
+    }
 
     fun onToggleOfflineMode() {
         val target = !offlineStateProvider.offlineStatus.value.manualOfflineMode

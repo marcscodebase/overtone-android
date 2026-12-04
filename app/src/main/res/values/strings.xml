@@ -176,6 +176,9 @@
     <string name="storage_clear_all">Clear all</string>
     <string name="storage_clear_all_title">Clear all downloads?</string>
     <string name="storage_clear_all_message">This deletes all downloaded audio files from Music/Overtone/ on your device. Your Jellyfin library will not be affected.</string>
+    <string name="storage_cache_title">Stream &amp; Artwork Cache</string>
+    <string name="storage_cache_breakdown">Audio %1$s • Artwork %2$s • %3$d lyrics cached</string>
+    <string name="storage_cache_clear">Clear cache</string>
     <string name="offline_banner_manual">Offline Mode — showing downloaded &amp; cached music</string>
     <string name="offline_banner_no_network">No internet connection — playing downloaded tracks</string>
     <string name="offline_go_online">Go online</string>

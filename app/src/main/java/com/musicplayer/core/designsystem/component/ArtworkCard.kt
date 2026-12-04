@@ -11,7 +11,10 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -27,6 +30,12 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+
+/**
+ * Monotonically increasing signal provided at the app root whenever network connectivity or
+ * WireGuard routing settles, allowing failed [ArtworkCard] loads to retry automatically.
+ */
+val LocalArtworkRetrySignal = compositionLocalOf { 0 }
 
 @Composable
 fun ArtworkCard(
@@ -59,10 +68,23 @@ fun ArtworkCard(
             )
         } else {
             val context = LocalContext.current
+            val retrySignal = LocalArtworkRetrySignal.current
             var showFallback by remember(imageUrl) { mutableStateOf(true) }
-            val request = remember(imageUrl) {
+            var loadFailed by remember(imageUrl) { mutableStateOf(false) }
+            var retryNonce by remember(imageUrl) { mutableIntStateOf(0) }
+
+            LaunchedEffect(retrySignal) {
+                if (loadFailed && retrySignal > 0) {
+                    loadFailed = false
+                    retryNonce += 1
+                }
+            }
+
+            val request = remember(imageUrl, retryNonce) {
                 ImageRequest.Builder(context)
                     .data(imageUrl)
+                    .memoryCacheKey(imageUrl)
+                    .diskCacheKey(imageUrl)
                     .crossfade(120)
                     .build()
             }
@@ -80,8 +102,14 @@ fun ArtworkCard(
                 model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                onSuccess = { showFallback = false },
-                onError = { showFallback = true },
+                onSuccess = {
+                    showFallback = false
+                    loadFailed = false
+                },
+                onError = {
+                    showFallback = true
+                    loadFailed = true
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }

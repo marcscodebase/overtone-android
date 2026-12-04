@@ -99,7 +99,7 @@ object NetworkModule {
         .diskCache {
             DiskCache.Builder()
                 .directory(File(context.cacheDir, "artwork_cache").toOkioPath())
-                .maxSizeBytes(150L * 1024L * 1024L)
+                .maxSizeBytes(250L * 1024L * 1024L)
                 .build()
         }
         .crossfade(true)

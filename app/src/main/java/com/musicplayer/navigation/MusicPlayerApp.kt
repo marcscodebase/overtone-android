@@ -20,6 +20,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,12 +32,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.musicplayer.core.designsystem.component.LocalArtworkRetrySignal
 import com.musicplayer.core.designsystem.component.LocalLeftHandedMode
 import com.musicplayer.core.designsystem.component.LocalOnSaveTrack
 import com.musicplayer.core.designsystem.component.LocalSavedTrackIds
@@ -76,7 +81,20 @@ fun MusicPlayerApp(
     sessionViewModel: AppSessionViewModel = hiltViewModel(),
 ) {
     val sessionState by sessionViewModel.sessionState.collectAsStateWithLifecycle()
+    val artworkRetrySignal by sessionViewModel.artworkRetrySignal.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
+    DisposableEffect(lifecycleOwner, sessionViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                sessionViewModel.onAppForegrounded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    CompositionLocalProvider(LocalArtworkRetrySignal provides artworkRetrySignal) {
     Surface(modifier = Modifier.fillMaxSize()) {
         when (sessionState) {
             AppSessionState.Loading -> {
@@ -109,6 +127,7 @@ fun MusicPlayerApp(
                 AuthenticatedShell()
             }
         }
+    }
     }
 }
 

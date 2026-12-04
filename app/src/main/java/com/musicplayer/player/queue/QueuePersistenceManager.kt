@@ -86,11 +86,7 @@ class QueuePersistenceManager @Inject constructor(
         val tracks = queueRows.mapNotNull { row ->
             val entity = entitiesById[row.trackId] ?: return@mapNotNull null
             entity.toDomain(
-                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                    trackId = entity.id,
-                    albumId = entity.albumId,
-                    imageTag = entity.primaryImageTag,
-                ),
+                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                 downloadRecord = downloads[entity.id],
             )
         }

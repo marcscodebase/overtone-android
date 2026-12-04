@@ -182,11 +182,7 @@ class JellyfinDownloadRepository @Inject constructor(
             .mapNotNull { record ->
                 val entity = tracksById[record.trackId] ?: return@mapNotNull null
                 val track = entity.toDomain(
-                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                        trackId = entity.id,
-                        albumId = entity.albumId,
-                        imageTag = entity.primaryImageTag,
-                    ),
+                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                     downloadRecord = record,
                 )
                 DownloadedTrackItem(track = track, record = record)

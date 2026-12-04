@@ -26,7 +26,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.api.client.extensions.itemUpdateApi
+import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.playStateApi
 import org.jellyfin.sdk.api.client.extensions.playlistsApi
 import org.jellyfin.sdk.api.client.extensions.userLibraryApi
@@ -69,6 +71,7 @@ data class PlaylistMutationPayload(
         const val OP_ADD_TRACKS = "ADD_TRACKS"
         const val OP_REMOVE_TRACK = "REMOVE_TRACK"
         const val OP_MOVE_TRACK = "MOVE_TRACK"
+        const val OP_DELETE_PLAYLIST = "DELETE_PLAYLIST"
     }
 }
 
@@ -111,6 +114,8 @@ interface SyncRepository {
     suspend fun setAlbumFavorite(albumId: String, isFavorite: Boolean): AppResult<Unit>
     suspend fun setArtistFavorite(artistId: String, isFavorite: Boolean): AppResult<Unit>
     suspend fun enqueuePlaylistMutation(payload: PlaylistMutationPayload)
+    suspend fun purgePendingPlaylistActions(playlistId: String)
+    suspend fun getPendingDeletedPlaylistIds(): Set<String>
 
     suspend fun flushPendingSyncActions(): Int
 }
@@ -240,6 +245,38 @@ class JellyfinSyncRepository @Inject constructor(
         }
     }
 
+    override suspend fun purgePendingPlaylistActions(playlistId: String) {
+        withContext(ioDispatcher) {
+            val normalizedTarget = PlaylistFolderCodec.normalizeJellyfinId(playlistId)
+            val matchingIds = pendingSyncActionDao.getPendingByType(SyncActionType.PLAYLIST_MUTATION)
+                .mapNotNull { action ->
+                    val payload = runCatching {
+                        json.decodeFromString<PlaylistMutationPayload>(action.payloadJson)
+                    }.getOrNull() ?: return@mapNotNull null
+                    val payloadId = PlaylistFolderCodec.normalizeJellyfinId(payload.playlistId)
+                    if (payloadId.equals(normalizedTarget, ignoreCase = true)) action.id else null
+                }
+            if (matchingIds.isNotEmpty()) {
+                pendingSyncActionDao.deleteByIds(matchingIds)
+            }
+        }
+    }
+
+    override suspend fun getPendingDeletedPlaylistIds(): Set<String> = withContext(ioDispatcher) {
+        pendingSyncActionDao.getPendingByType(SyncActionType.PLAYLIST_MUTATION)
+            .mapNotNull { action ->
+                val payload = runCatching {
+                    json.decodeFromString<PlaylistMutationPayload>(action.payloadJson)
+                }.getOrNull() ?: return@mapNotNull null
+                if (payload.operation == PlaylistMutationPayload.OP_DELETE_PLAYLIST) {
+                    PlaylistFolderCodec.normalizeJellyfinId(payload.playlistId)
+                } else {
+                    null
+                }
+            }
+            .toSet()
+    }
+
     private val flushMutex = Mutex()
 
     override suspend fun flushPendingSyncActions(): Int = withContext(ioDispatcher) {
@@ -339,82 +376,93 @@ class JellyfinSyncRepository @Inject constructor(
         val session = authSessionStore.getSession()
         val userUuid = session?.userId?.let(::parseUuid)
 
-        return when (payload.operation) {
-            PlaylistMutationPayload.OP_RENAME -> {
-                val playlistUuid = parseUuid(payload.playlistId) ?: return true
-                val newName = payload.newName?.takeIf { it.isNotBlank() } ?: return true
-                api.playlistsApi.updatePlaylist(
-                    playlistId = playlistUuid,
-                    data = UpdatePlaylistDto(name = newName),
-                )
-                true
-            }
-
-            PlaylistMutationPayload.OP_SET_FOLDER -> {
-                val playlistUuid = parseUuid(payload.playlistId) ?: return true
-                val newName = payload.newName?.takeIf { it.isNotBlank() } ?: return true
-                api.playlistsApi.updatePlaylist(
-                    playlistId = playlistUuid,
-                    data = UpdatePlaylistDto(name = newName),
-                )
-                if (userUuid != null) {
-                    try {
-                        val currentDto = api.userLibraryApi.getItem(
-                            itemId = playlistUuid,
-                            userId = userUuid,
-                        ).content
-                        val updatedTags = PlaylistFolderCodec.buildUpdatedTags(
-                            currentDto.tags,
-                            payload.folderName,
-                        )
-                        if (updatedTags != currentDto.tags.orEmpty()) {
-                            api.itemUpdateApi.updateItem(
-                                itemId = playlistUuid,
-                                data = currentDto.copy(tags = updatedTags),
-                            )
-                        }
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (_: Throwable) {
-                        // Best-effort tag sync; name already carries the folder convention.
-                    }
+        return try {
+            when (payload.operation) {
+                PlaylistMutationPayload.OP_RENAME -> {
+                    val playlistUuid = parseUuid(payload.playlistId) ?: return true
+                    val newName = payload.newName?.takeIf { it.isNotBlank() } ?: return true
+                    api.playlistsApi.updatePlaylist(
+                        playlistId = playlistUuid,
+                        data = UpdatePlaylistDto(name = newName),
+                    )
+                    true
                 }
-                true
-            }
 
-            PlaylistMutationPayload.OP_ADD_TRACKS -> {
-                val playlistUuid = parseUuid(payload.playlistId) ?: return true
-                val trackUuids = payload.trackIds.mapNotNull(::parseUuid)
-                if (trackUuids.isEmpty()) return true
-                api.playlistsApi.addItemToPlaylist(
-                    playlistId = playlistUuid,
-                    ids = trackUuids,
-                    userId = userUuid,
-                )
-                true
-            }
+                PlaylistMutationPayload.OP_SET_FOLDER -> {
+                    val playlistUuid = parseUuid(payload.playlistId) ?: return true
+                    val newName = payload.newName?.takeIf { it.isNotBlank() } ?: return true
+                    api.playlistsApi.updatePlaylist(
+                        playlistId = playlistUuid,
+                        data = UpdatePlaylistDto(name = newName),
+                    )
+                    if (userUuid != null) {
+                        try {
+                            val currentDto = api.userLibraryApi.getItem(
+                                itemId = playlistUuid,
+                                userId = userUuid,
+                            ).content
+                            val updatedTags = PlaylistFolderCodec.buildUpdatedTags(
+                                currentDto.tags,
+                                payload.folderName,
+                            )
+                            if (updatedTags != currentDto.tags.orEmpty()) {
+                                api.itemUpdateApi.updateItem(
+                                    itemId = playlistUuid,
+                                    data = currentDto.copy(tags = updatedTags),
+                                )
+                            }
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (_: Throwable) {
+                            // Best-effort tag sync; name already carries the folder convention.
+                        }
+                    }
+                    true
+                }
 
-            PlaylistMutationPayload.OP_REMOVE_TRACK -> {
-                val itemId = payload.playlistItemId?.takeIf { it.isNotBlank() } ?: return true
-                api.playlistsApi.removeItemFromPlaylist(
-                    playlistId = payload.playlistId,
-                    entryIds = listOf(itemId),
-                )
-                true
-            }
+                PlaylistMutationPayload.OP_ADD_TRACKS -> {
+                    val playlistUuid = parseUuid(payload.playlistId) ?: return true
+                    val trackUuids = payload.trackIds.mapNotNull(::parseUuid)
+                    if (trackUuids.isEmpty()) return true
+                    api.playlistsApi.addItemToPlaylist(
+                        playlistId = playlistUuid,
+                        ids = trackUuids,
+                        userId = userUuid,
+                    )
+                    true
+                }
 
-            PlaylistMutationPayload.OP_MOVE_TRACK -> {
-                val itemId = payload.playlistItemId?.takeIf { it.isNotBlank() } ?: return true
-                val targetIndex = payload.toIndex ?: return true
-                api.playlistsApi.moveItem(
-                    playlistId = payload.playlistId,
-                    itemId = itemId,
-                    newIndex = targetIndex,
-                )
-                true
-            }
+                PlaylistMutationPayload.OP_REMOVE_TRACK -> {
+                    val itemId = payload.playlistItemId?.takeIf { it.isNotBlank() } ?: return true
+                    api.playlistsApi.removeItemFromPlaylist(
+                        playlistId = payload.playlistId,
+                        entryIds = listOf(itemId),
+                    )
+                    true
+                }
 
-            else -> true
+                PlaylistMutationPayload.OP_MOVE_TRACK -> {
+                    val itemId = payload.playlistItemId?.takeIf { it.isNotBlank() } ?: return true
+                    val targetIndex = payload.toIndex ?: return true
+                    api.playlistsApi.moveItem(
+                        playlistId = payload.playlistId,
+                        itemId = itemId,
+                        newIndex = targetIndex,
+                    )
+                    true
+                }
+
+                PlaylistMutationPayload.OP_DELETE_PLAYLIST -> {
+                    val playlistUuid = parseUuid(payload.playlistId) ?: return true
+                    api.libraryApi.deleteItem(itemId = playlistUuid)
+                    true
+                }
+
+                else -> true
+            }
+        } catch (status: InvalidStatusException) {
+            // If the playlist or entry no longer exists on Jellyfin (404), treat as converged.
+            if (status.status == 404) true else throw status
         }
     }
 

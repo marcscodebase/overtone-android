@@ -19,20 +19,32 @@ import com.musicplayer.core.model.DownloadStatus
 import com.musicplayer.core.model.InstantMixResult
 import com.musicplayer.core.model.InstantMixSeedKind
 import com.musicplayer.core.model.Playlist
+import com.musicplayer.core.model.PlaylistFolderCodec
 import com.musicplayer.core.model.SearchResults
 import com.musicplayer.core.model.Track
 import com.musicplayer.core.network.JellyfinClientProvider
 import com.musicplayer.core.network.NetworkMonitor
+import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
 import com.musicplayer.data.remote.JellyfinArtworkUrlBuilder
 import com.musicplayer.data.remote.JellyfinMappers
 import com.musicplayer.data.remote.JellyfinMappers.toDomain
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.api.client.extensions.artistsApi
 import org.jellyfin.sdk.api.client.extensions.instantMixApi
 import org.jellyfin.sdk.api.client.extensions.itemsApi
@@ -43,10 +55,16 @@ import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.SortOrder
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 interface LibraryRepository {
+    val isSyncing: StateFlow<Boolean>
+        get() = MutableStateFlow(false)
+    val lastFullSyncTimeMs: StateFlow<Long>
+        get() = MutableStateFlow(0L)
+
     fun observeRecentlyAddedAlbums(limit: Int = 20): Flow<List<Album>>
     fun observeRecentlyPlayedTracks(limit: Int = 20): Flow<List<Track>>
     fun observeFavoriteTracks(): Flow<List<Track>>
@@ -87,7 +105,11 @@ interface LibraryRepository {
     ): InstantMixResult
 
     suspend fun syncLibrary(): AppResult<Unit>
+    suspend fun syncQuick(force: Boolean = false): AppResult<Unit> = syncLibrary()
+    suspend fun syncPlaylistsOnly(): AppResult<Unit> = syncQuick(force = true)
     suspend fun syncPlaylistTracks(playlistId: String): AppResult<Unit>
+    fun markPlaylistDeletedLocally(playlistId: String) = Unit
+    fun clearLocalPlaylistDeletion(playlistId: String) = Unit
     suspend fun search(query: String): AppResult<SearchResults>
 }
 
@@ -95,8 +117,10 @@ interface LibraryRepository {
 class JellyfinLibraryRepository @Inject constructor(
     private val clientProvider: JellyfinClientProvider,
     private val networkMonitor: NetworkMonitor,
+    private val wireGuardTunnelManager: WireGuardTunnelManager,
     private val authSessionStore: AuthSessionStore,
     private val preferencesDataStore: UserPreferencesDataStore,
+    private val syncRepository: SyncRepository,
     private val artworkUrlBuilder: JellyfinArtworkUrlBuilder,
     private val trackDao: TrackDao,
     private val albumDao: AlbumDao,
@@ -105,6 +129,18 @@ class JellyfinLibraryRepository @Inject constructor(
     private val downloadDao: DownloadDao,
     @param:Dispatcher(AppDispatcher.IO) private val ioDispatcher: CoroutineDispatcher,
 ) : LibraryRepository {
+
+    private val syncMutex = Mutex()
+    private val _isSyncing = MutableStateFlow(false)
+    override val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _lastFullSyncTimeMs = MutableStateFlow(0L)
+    override val lastFullSyncTimeMs: StateFlow<Long> = _lastFullSyncTimeMs.asStateFlow()
+
+    @Volatile
+    private var lastQuickSyncAtMs: Long = 0L
+
+    private val recentlyDeletedPlaylistTimestamps = ConcurrentHashMap<String, Long>()
 
     private val downloadsByTrackId: Flow<Map<String, DownloadRecordEntity>> =
         downloadDao.observeAllRecords().map { list -> list.associateBy { it.trackId } }
@@ -118,11 +154,7 @@ class JellyfinLibraryRepository @Inject constructor(
         combine(trackDao.observeRecentlyPlayed(limit), downloadsByTrackId) { tracks, downloads ->
             tracks.map { entity ->
                 entity.toDomain(
-                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                        trackId = entity.id,
-                        albumId = entity.albumId,
-                        imageTag = entity.primaryImageTag,
-                    ),
+                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                     downloadRecord = downloads[entity.id],
                 )
             }
@@ -132,11 +164,7 @@ class JellyfinLibraryRepository @Inject constructor(
         combine(trackDao.observeFavorites(), downloadsByTrackId) { tracks, downloads ->
             tracks.map { entity ->
                 entity.toDomain(
-                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                        trackId = entity.id,
-                        albumId = entity.albumId,
-                        imageTag = entity.primaryImageTag,
-                    ),
+                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                     downloadRecord = downloads[entity.id],
                 )
             }
@@ -156,11 +184,7 @@ class JellyfinLibraryRepository @Inject constructor(
         combine(trackDao.observeAll(), downloadsByTrackId) { tracks, downloads ->
             tracks.map { entity ->
                 entity.toDomain(
-                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                        trackId = entity.id,
-                        albumId = entity.albumId,
-                        imageTag = entity.primaryImageTag,
-                    ),
+                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                     downloadRecord = downloads[entity.id],
                 )
             }
@@ -180,11 +204,7 @@ class JellyfinLibraryRepository @Inject constructor(
             tracks.mapNotNull { entity ->
                 val record = completedById[entity.id] ?: return@mapNotNull null
                 entity.toDomain(
-                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                        trackId = entity.id,
-                        albumId = entity.albumId,
-                        imageTag = entity.primaryImageTag,
-                    ),
+                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                     downloadRecord = record,
                 )
             }
@@ -205,11 +225,7 @@ class JellyfinLibraryRepository @Inject constructor(
         combine(trackDao.observeByAlbum(albumId), downloadsByTrackId) { tracks, downloads ->
             tracks.map { entity ->
                 entity.toDomain(
-                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                        trackId = entity.id,
-                        albumId = entity.albumId,
-                        imageTag = entity.primaryImageTag,
-                    ),
+                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                     downloadRecord = downloads[entity.id],
                 )
             }
@@ -235,11 +251,7 @@ class JellyfinLibraryRepository @Inject constructor(
         combine(trackDao.observeByArtist(artistId), downloadsByTrackId) { tracks, downloads ->
             tracks.map { entity ->
                 entity.toDomain(
-                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                        trackId = entity.id,
-                        albumId = entity.albumId,
-                        imageTag = entity.primaryImageTag,
-                    ),
+                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                     downloadRecord = downloads[entity.id],
                 )
             }
@@ -260,11 +272,7 @@ class JellyfinLibraryRepository @Inject constructor(
         combine(playlistDao.observeTracksForPlaylist(playlistId), downloadsByTrackId) { tracks, downloads ->
             tracks.map { entity ->
                 entity.toDomain(
-                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                        trackId = entity.id,
-                        albumId = entity.albumId,
-                        imageTag = entity.primaryImageTag,
-                    ),
+                    artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                     downloadRecord = downloads[entity.id],
                 )
             }
@@ -293,11 +301,7 @@ class JellyfinLibraryRepository @Inject constructor(
         val completedDownloads = downloadDao.getCompletedRecords().associateBy { it.trackId }
         filtered.map { entity ->
             entity.toDomain(
-                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                    trackId = entity.id,
-                    albumId = entity.albumId,
-                    imageTag = entity.primaryImageTag,
-                ),
+                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                 downloadRecord = completedDownloads[entity.id],
             )
         }
@@ -364,11 +368,7 @@ class JellyfinLibraryRepository @Inject constructor(
                 return@mapNotNull null
             }
             entity.toDomain(
-                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                    trackId = entity.id,
-                    albumId = entity.albumId,
-                    imageTag = entity.primaryImageTag,
-                ),
+                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                 downloadRecord = downloadRecord,
             )
         }
@@ -445,11 +445,7 @@ class JellyfinLibraryRepository @Inject constructor(
                         .map { dto ->
                             val entity = JellyfinMappers.toTrackEntity(dto)
                             entity.toDomain(
-                                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                                    trackId = entity.id,
-                                    albumId = entity.albumId,
-                                    imageTag = entity.primaryImageTag,
-                                ),
+                                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                                 downloadRecord = completedDownloads[entity.id],
                             )
                         }
@@ -471,11 +467,7 @@ class JellyfinLibraryRepository @Inject constructor(
 
         val allLocal = trackDao.getAllSnapshot().map { entity ->
             entity.toDomain(
-                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                    trackId = entity.id,
-                    albumId = entity.albumId,
-                    imageTag = entity.primaryImageTag,
-                ),
+                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                 downloadRecord = completedDownloads[entity.id],
             )
         }
@@ -582,9 +574,103 @@ class JellyfinLibraryRepository @Inject constructor(
         return picked.values.toList()
     }
 
+    override fun markPlaylistDeletedLocally(playlistId: String) {
+        val normalized = PlaylistFolderCodec.normalizeJellyfinId(playlistId)
+        recentlyDeletedPlaylistTimestamps[normalized] = System.currentTimeMillis()
+    }
+
+    override fun clearLocalPlaylistDeletion(playlistId: String) {
+        val normalized = PlaylistFolderCodec.normalizeJellyfinId(playlistId)
+        recentlyDeletedPlaylistTimestamps.remove(normalized)
+    }
+
+    override suspend fun syncQuick(force: Boolean): AppResult<Unit> = withContext(ioDispatcher) {
+        val prefs = preferencesDataStore.userPreferences.first()
+        if (prefs.offlineModeEnabled || !networkMonitor.currentNetworkState().isConnected) {
+            return@withContext AppResult.Error(AppError.Network("Offline mode — using cached library"))
+        }
+
+        val session = authSessionStore.getSession()
+            ?: return@withContext AppResult.Error(AppError.Unauthorized("Not signed in"))
+        val userUuid = runCatching { UUID.fromString(session.userId) }.getOrNull()
+            ?: return@withContext AppResult.Error(AppError.Unauthorized("Invalid user session"))
+
+        if (!force && (System.currentTimeMillis() - lastQuickSyncAtMs) < QUICK_SYNC_COOLDOWN_MS) {
+            return@withContext AppResult.Success(Unit)
+        }
+
+        syncMutex.withLock {
+            if (!force && (System.currentTimeMillis() - lastQuickSyncAtMs) < QUICK_SYNC_COOLDOWN_MS) {
+                return@withLock AppResult.Success(Unit)
+            }
+            _isSyncing.value = true
+            try {
+                wireGuardTunnelManager.awaitRoutingSettled(WG_ROUTE_AWAIT_MS)
+                // Always push queued local mutations before pulling so edits/deletes aren't clobbered.
+                syncRepository.flushPendingSyncActions()
+
+                val api = clientProvider.getClient()
+                val parentIds = resolveParentIds(prefs.selectedMusicLibraryIds)
+                val pendingCount = syncRepository.observePendingSyncCount().first()
+
+                coroutineScope {
+                    val playlistsJob = async { syncPlaylists(api, userUuid) }
+                    val recentAlbumsJob = async { syncRecentAlbums(api, userUuid, parentIds) }
+                    val favoritesAndRecentJob = async {
+                        syncFavoritesAndRecentTracks(
+                            api = api,
+                            userId = userUuid,
+                            parentIds = parentIds,
+                            reconcileUnfavorited = pendingCount == 0,
+                        )
+                    }
+                    playlistsJob.await()
+                    recentAlbumsJob.await()
+                    favoritesAndRecentJob.await()
+                }
+                lastQuickSyncAtMs = System.currentTimeMillis()
+                AppResult.Success(Unit)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (io: IOException) {
+                AppResult.Error(AppError.Network("Could not sync library while offline", io))
+            } catch (t: Throwable) {
+                AppResult.Error(AppError.Unknown(t.message ?: "Failed to sync Jellyfin library", t))
+            } finally {
+                _isSyncing.value = false
+            }
+        }
+    }
+
+    override suspend fun syncPlaylistsOnly(): AppResult<Unit> = withContext(ioDispatcher) {
+        val prefs = preferencesDataStore.userPreferences.first()
+        if (prefs.offlineModeEnabled || !networkMonitor.currentNetworkState().isConnected) {
+            return@withContext AppResult.Error(AppError.Network("Offline mode — using cached playlists"))
+        }
+        val session = authSessionStore.getSession()
+            ?: return@withContext AppResult.Error(AppError.Unauthorized("Not signed in"))
+        val userUuid = runCatching { UUID.fromString(session.userId) }.getOrNull()
+            ?: return@withContext AppResult.Error(AppError.Unauthorized("Invalid user session"))
+
+        syncMutex.withLock {
+            try {
+                wireGuardTunnelManager.awaitRoutingSettled(WG_ROUTE_AWAIT_MS)
+                syncRepository.flushPendingSyncActions()
+                syncPlaylists(clientProvider.getClient(), userUuid)
+                AppResult.Success(Unit)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (io: IOException) {
+                AppResult.Error(AppError.Network("Could not sync playlists", io))
+            } catch (t: Throwable) {
+                AppResult.Error(AppError.Unknown(t.message ?: "Failed to sync playlists", t))
+            }
+        }
+    }
+
     override suspend fun syncLibrary(): AppResult<Unit> = withContext(ioDispatcher) {
         val prefs = preferencesDataStore.userPreferences.first()
-        if (prefs.offlineModeEnabled || !networkMonitor.networkState.value.isConnected) {
+        if (prefs.offlineModeEnabled || !networkMonitor.currentNetworkState().isConnected) {
             return@withContext AppResult.Error(AppError.Network("Offline mode — using cached library"))
         }
 
@@ -594,45 +680,88 @@ class JellyfinLibraryRepository @Inject constructor(
         val userUuid = runCatching { UUID.fromString(session.userId) }.getOrNull()
             ?: return@withContext AppResult.Error(AppError.Unauthorized("Invalid user session"))
 
-        val selectedLibraries = prefs.selectedMusicLibraryIds
-        val parentIds: List<UUID?> = if (selectedLibraries.isEmpty()) {
+        val parentIds = resolveParentIds(prefs.selectedMusicLibraryIds)
+
+        syncMutex.withLock {
+            _isSyncing.value = true
+            try {
+                wireGuardTunnelManager.awaitRoutingSettled(WG_ROUTE_AWAIT_MS)
+                // Always flush local outbox before pulling authoritative server state.
+                syncRepository.flushPendingSyncActions()
+
+                val api = clientProvider.getClient()
+
+                // Sync playlists FIRST so playlist creates/renames/deletes converge immediately
+                // even on slow mobile networks before full catalog paging finishes.
+                syncPlaylists(api, userUuid)
+
+                val seenArtistIds = LinkedHashSet<String>()
+                val seenAlbumIds = LinkedHashSet<String>()
+                val seenTrackIds = LinkedHashSet<String>()
+
+                for (parentId in parentIds) {
+                    val (artistsForParent, albumsForParent) = coroutineScope {
+                        val artistsDeferred = async { syncArtists(api, userUuid, parentId) }
+                        val albumsDeferred = async { syncAlbums(api, userUuid, parentId) }
+                        artistsDeferred.await() to albumsDeferred.await()
+                    }
+                    seenArtistIds.addAll(artistsForParent)
+                    seenAlbumIds.addAll(albumsForParent)
+
+                    val tracksForParent = syncTracks(api, userUuid, parentId)
+                    seenTrackIds.addAll(tracksForParent)
+                }
+
+                // Authoritative stale-row pruning: remove artists, albums, and non-downloaded
+                // tracks that were deleted on the Jellyfin server.
+                artistDao.pruneStaleArtists(seenArtistIds)
+                albumDao.pruneStaleAlbums(seenAlbumIds)
+                val protectedDownloadedTrackIds = downloadDao.getCompletedRecords()
+                    .mapTo(HashSet()) { it.trackId }
+                trackDao.pruneStaleTracks(
+                    validIds = seenTrackIds,
+                    protectedIds = protectedDownloadedTrackIds,
+                )
+
+                val now = System.currentTimeMillis()
+                _lastFullSyncTimeMs.value = now
+                lastQuickSyncAtMs = now
+                AppResult.Success(Unit)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (io: IOException) {
+                AppResult.Error(AppError.Network("Could not sync library while offline", io))
+            } catch (t: Throwable) {
+                AppResult.Error(AppError.Unknown(t.message ?: "Failed to sync Jellyfin library", t))
+            } finally {
+                _isSyncing.value = false
+            }
+        }
+    }
+
+    private fun resolveParentIds(selectedLibraries: Set<String>): List<UUID?> =
+        if (selectedLibraries.isEmpty()) {
             listOf(null)
         } else {
             selectedLibraries.mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() }
                 .ifEmpty { listOf(null) }
         }
 
-        try {
-            val api = clientProvider.getClient()
-            for (parentId in parentIds) {
-                syncArtists(api, userUuid, parentId)
-                syncAlbums(api, userUuid, parentId)
-                syncTracks(api, userUuid, parentId)
-            }
-            syncPlaylists(api, userUuid)
-            AppResult.Success(Unit)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (io: IOException) {
-            AppResult.Error(AppError.Network("Could not sync library while offline", io))
-        } catch (t: Throwable) {
-            AppResult.Error(AppError.Unknown(t.message ?: "Failed to sync Jellyfin library", t))
-        }
-    }
-
     override suspend fun syncPlaylistTracks(playlistId: String): AppResult<Unit> =
         withContext(ioDispatcher) {
             val prefs = preferencesDataStore.userPreferences.first()
-            if (prefs.offlineModeEnabled || !networkMonitor.networkState.value.isConnected) {
+            if (prefs.offlineModeEnabled || !networkMonitor.currentNetworkState().isConnected) {
                 return@withContext AppResult.Success(Unit)
             }
             val session = authSessionStore.getSession()
                 ?: return@withContext AppResult.Error(AppError.Unauthorized("Not signed in"))
             val userUuid = runCatching { UUID.fromString(session.userId) }.getOrNull()
-            val playlistUuid = runCatching { UUID.fromString(playlistId) }.getOrNull()
+            val normalizedPlaylistId = PlaylistFolderCodec.normalizeJellyfinId(playlistId)
+            val playlistUuid = runCatching { UUID.fromString(normalizedPlaylistId) }.getOrNull()
                 ?: return@withContext AppResult.Error(AppError.Validation("Invalid playlist ID"))
 
             try {
+                wireGuardTunnelManager.awaitRoutingSettled(WG_ROUTE_AWAIT_MS)
                 val api = clientProvider.getClient()
                 val items = api.playlistsApi.getPlaylistItems(
                     playlistId = playlistUuid,
@@ -643,17 +772,30 @@ class JellyfinLibraryRepository @Inject constructor(
                 val trackEntities = items.map(JellyfinMappers::toTrackEntity)
                 val crossRefs = items.mapIndexed { index, dto ->
                     PlaylistTrackCrossRef(
-                        playlistId = playlistId,
+                        playlistId = normalizedPlaylistId,
                         trackId = dto.id.toString(),
                         playlistItemId = dto.playlistItemId ?: "${dto.id}_$index",
                         position = index,
                     )
                 }
                 trackDao.upsertAll(trackEntities)
-                playlistDao.replacePlaylistTracks(playlistId, crossRefs)
+                playlistDao.replacePlaylistTracks(normalizedPlaylistId, crossRefs)
                 AppResult.Success(Unit)
             } catch (cancellation: CancellationException) {
                 throw cancellation
+            } catch (status: InvalidStatusException) {
+                if (status.status == 404) {
+                    // Playlist was deleted on Jellyfin (e.g., via Web UI) — remove stale local row immediately
+                    playlistDao.deletePlaylistAndRefs(normalizedPlaylistId)
+                    AppResult.Error(AppError.NotFound("Playlist no longer exists on Jellyfin"))
+                } else {
+                    AppResult.Error(
+                        AppError.Server(
+                            statusCode = status.status,
+                            message = "Unable to refresh playlist (HTTP ${status.status})",
+                        ),
+                    )
+                }
             } catch (io: IOException) {
                 AppResult.Error(AppError.Network("Unable to refresh playlist tracks", io))
             } catch (t: Throwable) {
@@ -709,11 +851,7 @@ class JellyfinLibraryRepository @Inject constructor(
                         BaseItemKind.AUDIO -> {
                             val entity = JellyfinMappers.toTrackEntity(dto)
                             tracks += entity.toDomain(
-                                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                                    trackId = entity.id,
-                                    albumId = entity.albumId,
-                                    imageTag = entity.primaryImageTag,
-                                ),
+                                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                                 downloadRecord = downloads[entity.id],
                             )
                         }
@@ -763,11 +901,7 @@ class JellyfinLibraryRepository @Inject constructor(
         val downloads = downloadsByTrackId.first()
         val matchedTracks = trackDao.search(query, limit = 30).first().map { entity ->
             entity.toDomain(
-                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                    trackId = entity.id,
-                    albumId = entity.albumId,
-                    imageTag = entity.primaryImageTag,
-                ),
+                artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                 downloadRecord = downloads[entity.id],
             )
         }.let { tracks ->
@@ -801,11 +935,122 @@ class JellyfinLibraryRepository @Inject constructor(
         )
     }
 
+    private suspend fun syncRecentAlbums(
+        api: ApiClient,
+        userId: UUID,
+        parentIds: List<UUID?>,
+    ) {
+        for (parentId in parentIds) {
+            val items = api.itemsApi.getItems(
+                userId = userId,
+                parentId = parentId,
+                recursive = true,
+                includeItemTypes = listOf(BaseItemKind.MUSIC_ALBUM),
+                fields = listOf(ItemFields.DATE_CREATED, ItemFields.GENRES),
+                sortBy = listOf(ItemSortBy.DATE_CREATED),
+                sortOrder = listOf(SortOrder.DESCENDING),
+                limit = QUICK_SYNC_RECENT_LIMIT,
+            ).content.items.orEmpty()
+            if (items.isNotEmpty()) {
+                albumDao.upsertAll(items.map(JellyfinMappers::toAlbumEntity))
+            }
+        }
+    }
+
+    private suspend fun syncFavoritesAndRecentTracks(
+        api: ApiClient,
+        userId: UUID,
+        parentIds: List<UUID?>,
+        reconcileUnfavorited: Boolean,
+    ) {
+        val remoteFavTrackIds = HashSet<String>()
+        val remoteFavAlbumIds = HashSet<String>()
+        val remoteFavArtistIds = HashSet<String>()
+
+        for (parentId in parentIds) {
+            var startIndex = 0
+            while (true) {
+                val result = api.itemsApi.getItems(
+                    userId = userId,
+                    parentId = parentId,
+                    recursive = true,
+                    includeItemTypes = listOf(
+                        BaseItemKind.AUDIO,
+                        BaseItemKind.MUSIC_ALBUM,
+                        BaseItemKind.MUSIC_ARTIST,
+                    ),
+                    isFavorite = true,
+                    fields = listOf(ItemFields.MEDIA_SOURCES, ItemFields.DATE_CREATED, ItemFields.GENRES),
+                    startIndex = startIndex,
+                    limit = PAGE_SIZE,
+                ).content
+                val items = result.items.orEmpty()
+                val tracks = mutableListOf<com.musicplayer.core.database.entity.TrackEntity>()
+                val albums = mutableListOf<com.musicplayer.core.database.entity.AlbumEntity>()
+                val artists = mutableListOf<com.musicplayer.core.database.entity.ArtistEntity>()
+                for (dto in items) {
+                    when (dto.type) {
+                        BaseItemKind.AUDIO -> {
+                            val entity = JellyfinMappers.toTrackEntity(dto)
+                            tracks += entity
+                            remoteFavTrackIds += entity.id
+                        }
+                        BaseItemKind.MUSIC_ALBUM -> {
+                            val entity = JellyfinMappers.toAlbumEntity(dto)
+                            albums += entity
+                            remoteFavAlbumIds += entity.id
+                        }
+                        BaseItemKind.MUSIC_ARTIST -> {
+                            val entity = JellyfinMappers.toArtistEntity(dto)
+                            artists += entity
+                            remoteFavArtistIds += entity.id
+                        }
+                        else -> Unit
+                    }
+                }
+                if (tracks.isNotEmpty()) trackDao.upsertAll(tracks)
+                if (albums.isNotEmpty()) albumDao.upsertAll(albums)
+                if (artists.isNotEmpty()) artistDao.upsertAll(artists)
+
+                startIndex += items.size
+                if (items.isEmpty() || startIndex >= result.totalRecordCount) break
+            }
+
+            // Refresh recently played tracks so cross-device plays appear quickly on Home
+            val recentPlayed = api.itemsApi.getItems(
+                userId = userId,
+                parentId = parentId,
+                recursive = true,
+                includeItemTypes = listOf(BaseItemKind.AUDIO),
+                fields = listOf(ItemFields.MEDIA_SOURCES, ItemFields.DATE_CREATED, ItemFields.GENRES),
+                sortBy = listOf(ItemSortBy.DATE_PLAYED),
+                sortOrder = listOf(SortOrder.DESCENDING),
+                limit = QUICK_SYNC_RECENT_LIMIT,
+            ).content.items.orEmpty()
+            if (recentPlayed.isNotEmpty()) {
+                trackDao.upsertAll(recentPlayed.map(JellyfinMappers::toTrackEntity))
+            }
+        }
+
+        if (reconcileUnfavorited) {
+            trackDao.getFavoriteIds().filterNot { it in remoteFavTrackIds }.forEach { id ->
+                trackDao.setFavorite(id, false)
+            }
+            albumDao.getFavoriteIds().filterNot { it in remoteFavAlbumIds }.forEach { id ->
+                albumDao.setFavorite(id, false)
+            }
+            artistDao.getFavoriteIds().filterNot { it in remoteFavArtistIds }.forEach { id ->
+                artistDao.setFavorite(id, false)
+            }
+        }
+    }
+
     private suspend fun syncArtists(
-        api: org.jellyfin.sdk.api.client.ApiClient,
+        api: ApiClient,
         userId: UUID,
         parentId: UUID?,
-    ) {
+    ): Set<String> {
+        val seenIds = LinkedHashSet<String>()
         var startIndex = 0
         while (true) {
             val result = api.artistsApi.getAlbumArtists(
@@ -816,19 +1061,23 @@ class JellyfinLibraryRepository @Inject constructor(
             ).content
             val items = result.items.orEmpty()
             if (items.isNotEmpty()) {
-                artistDao.upsertAll(items.map(JellyfinMappers::toArtistEntity))
+                val entities = items.map(JellyfinMappers::toArtistEntity)
+                artistDao.upsertAll(entities)
+                entities.forEach { seenIds += it.id }
             }
             val total = result.totalRecordCount
             startIndex += items.size
             if (items.isEmpty() || startIndex >= total) break
         }
+        return seenIds
     }
 
     private suspend fun syncAlbums(
-        api: org.jellyfin.sdk.api.client.ApiClient,
+        api: ApiClient,
         userId: UUID,
         parentId: UUID?,
-    ) {
+    ): Set<String> {
+        val seenIds = LinkedHashSet<String>()
         var startIndex = 0
         while (true) {
             val result = api.itemsApi.getItems(
@@ -844,55 +1093,109 @@ class JellyfinLibraryRepository @Inject constructor(
             ).content
             val items = result.items.orEmpty()
             if (items.isNotEmpty()) {
-                albumDao.upsertAll(items.map(JellyfinMappers::toAlbumEntity))
+                val entities = items.map(JellyfinMappers::toAlbumEntity)
+                albumDao.upsertAll(entities)
+                entities.forEach { seenIds += it.id }
             }
             val total = result.totalRecordCount
             startIndex += items.size
             if (items.isEmpty() || startIndex >= total) break
         }
+        return seenIds
     }
 
     private suspend fun syncTracks(
-        api: org.jellyfin.sdk.api.client.ApiClient,
+        api: ApiClient,
         userId: UUID,
         parentId: UUID?,
+    ): Set<String> {
+        val seenIds = LinkedHashSet<String>()
+        val firstPage = api.itemsApi.getItems(
+            userId = userId,
+            parentId = parentId,
+            recursive = true,
+            includeItemTypes = listOf(BaseItemKind.AUDIO),
+            fields = listOf(ItemFields.MEDIA_SOURCES, ItemFields.DATE_CREATED, ItemFields.GENRES),
+            startIndex = 0,
+            limit = PAGE_SIZE,
+        ).content
+        val firstItems = firstPage.items.orEmpty()
+        if (firstItems.isNotEmpty()) {
+            val entities = firstItems.map(JellyfinMappers::toTrackEntity)
+            trackDao.upsertAll(entities)
+            entities.forEach { seenIds += it.id }
+        }
+        val total = firstPage.totalRecordCount
+        if (firstItems.isEmpty() || firstItems.size >= total) {
+            return seenIds
+        }
+
+        // Fetch remaining pages in small concurrent batches for much faster mobile/WireGuard syncs
+        val remainingOffsets = generateSequence(firstItems.size) { it + PAGE_SIZE }
+            .takeWhile { it < total }
+            .toList()
+        remainingOffsets.chunked(PARALLEL_TRACK_PAGE_BATCH).forEach { batch ->
+            val batchEntities = coroutineScope {
+                batch.map { offset ->
+                    async {
+                        val pageItems = api.itemsApi.getItems(
+                            userId = userId,
+                            parentId = parentId,
+                            recursive = true,
+                            includeItemTypes = listOf(BaseItemKind.AUDIO),
+                            fields = listOf(ItemFields.MEDIA_SOURCES, ItemFields.DATE_CREATED, ItemFields.GENRES),
+                            startIndex = offset,
+                            limit = PAGE_SIZE,
+                        ).content.items.orEmpty()
+                        pageItems.map(JellyfinMappers::toTrackEntity)
+                    }
+                }.awaitAll().flatten()
+            }
+            if (batchEntities.isNotEmpty()) {
+                trackDao.upsertAll(batchEntities)
+                batchEntities.forEach { seenIds += it.id }
+            }
+        }
+        return seenIds
+    }
+
+    private suspend fun syncPlaylists(
+        api: ApiClient,
+        userId: UUID,
     ) {
+        val syncStartedAt = System.currentTimeMillis()
+        // Expire old tombstones
+        recentlyDeletedPlaylistTimestamps.entries.removeIf { (_, deletedAt) ->
+            syncStartedAt - deletedAt > LOCAL_DELETE_TOMBSTONE_MS
+        }
+
+        val existingById = playlistDao.getAllSnapshot().associateBy { it.id }
+        val allRemoteItems = mutableListOf<org.jellyfin.sdk.model.api.BaseItemDto>()
         var startIndex = 0
         while (true) {
             val result = api.itemsApi.getItems(
                 userId = userId,
-                parentId = parentId,
                 recursive = true,
-                includeItemTypes = listOf(BaseItemKind.AUDIO),
-                fields = listOf(ItemFields.MEDIA_SOURCES, ItemFields.DATE_CREATED, ItemFields.GENRES),
+                includeItemTypes = listOf(BaseItemKind.PLAYLIST),
+                fields = listOf(ItemFields.TAGS),
                 startIndex = startIndex,
                 limit = PAGE_SIZE,
             ).content
-            val items = result.items.orEmpty()
-            if (items.isNotEmpty()) {
-                trackDao.upsertAll(items.map(JellyfinMappers::toTrackEntity))
-            }
-            val total = result.totalRecordCount
-            startIndex += items.size
-            if (items.isEmpty() || startIndex >= total) break
+            val pageItems = result.items.orEmpty()
+            allRemoteItems.addAll(pageItems)
+            startIndex += pageItems.size
+            if (pageItems.isEmpty() || startIndex >= result.totalRecordCount) break
         }
-    }
 
-    private suspend fun syncPlaylists(
-        api: org.jellyfin.sdk.api.client.ApiClient,
-        userId: UUID,
-    ) {
-        val existingById = playlistDao.getAllSnapshot().associateBy { it.id }
-        val result = api.itemsApi.getItems(
-            userId = userId,
-            recursive = true,
-            includeItemTypes = listOf(BaseItemKind.PLAYLIST),
-            fields = listOf(ItemFields.TAGS),
-            limit = PAGE_SIZE,
-        ).content
-        val items = result.items.orEmpty()
-        val entities = items.map { dto ->
-            val normalizedId = dto.id.toString()
+        val pendingDeletedIds = syncRepository.getPendingDeletedPlaylistIds()
+        val entities = allRemoteItems.mapNotNull { dto ->
+            val normalizedId = PlaylistFolderCodec.normalizeJellyfinId(dto.id.toString())
+            val locallyDeletedAt = recentlyDeletedPlaylistTimestamps[normalizedId]
+            val isLocallyTombstoned = locallyDeletedAt != null &&
+                (System.currentTimeMillis() - locallyDeletedAt) <= LOCAL_DELETE_TOMBSTONE_MS
+            if (normalizedId in pendingDeletedIds || isLocallyTombstoned) {
+                return@mapNotNull null
+            }
             val existing = existingById[normalizedId]
             JellyfinMappers.toPlaylistEntity(
                 dto = dto,
@@ -906,6 +1209,11 @@ class JellyfinLibraryRepository @Inject constructor(
 
     companion object {
         private const val PAGE_SIZE = 500
+        private const val PARALLEL_TRACK_PAGE_BATCH = 3
+        private const val QUICK_SYNC_RECENT_LIMIT = 50
+        private const val QUICK_SYNC_COOLDOWN_MS = 20_000L
+        private const val LOCAL_DELETE_TOMBSTONE_MS = 60_000L
+        private const val WG_ROUTE_AWAIT_MS = 4_000L
         private const val SEARCH_LIMIT = 60
         private const val MAX_EXCLUDE_OVERSAMPLE = 1_500
         private const val SQLITE_IN_CHUNK_SIZE = 500

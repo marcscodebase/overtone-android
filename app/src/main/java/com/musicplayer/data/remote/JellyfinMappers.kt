@@ -51,8 +51,9 @@ object JellyfinMappers {
             ?: artistItem?.name
             ?: "Unknown Artist"
 
-        val primaryImageTag = dto.imageTags?.get(ImageType.PRIMARY)
-            ?: dto.albumPrimaryImageTag
+        val ownPrimaryImageTag = dto.imageTags?.get(ImageType.PRIMARY)
+        val albumPrimaryImageTag = dto.albumPrimaryImageTag
+        val primaryImageTag = ownPrimaryImageTag ?: albumPrimaryImageTag
 
         return TrackEntity(
             id = dto.id.toString(),
@@ -77,6 +78,8 @@ object JellyfinMappers {
             lastPlayedAt = dto.userData?.lastPlayedDate?.toInstant(ZoneOffset.UTC)?.toEpochMilli(),
             hasLyrics = dto.hasLyrics ?: false,
             primaryImageTag = primaryImageTag,
+            albumPrimaryImageTag = albumPrimaryImageTag,
+            hasOwnPrimaryImage = ownPrimaryImageTag != null,
             year = dto.productionYear,
             premiereDate = dto.premiereDate?.toInstant(ZoneOffset.UTC)?.toEpochMilli(),
             genresJson = GenresCodec.encode(dto.genres.orEmpty()),

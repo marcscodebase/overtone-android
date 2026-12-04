@@ -136,6 +136,16 @@ class UserPreferencesDataStore @Inject constructor(
         }
     }
 
+    suspend fun removeLibraryPin(pinKey: String) {
+        if (pinKey.isBlank()) return
+        dataStore.edit { prefs ->
+            val current = decodePinnedKeys(prefs[KEY_PINNED_LIBRARY_KEYS])
+            if (pinKey in current) {
+                prefs[KEY_PINNED_LIBRARY_KEYS] = current.filterNot { it == pinKey }.joinToString("\n")
+            }
+        }
+    }
+
     suspend fun setLeftHandedMode(enabled: Boolean) {
         dataStore.edit { it[KEY_LEFT_HANDED_MODE] = enabled }
     }

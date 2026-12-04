@@ -17,8 +17,10 @@ import com.musicplayer.core.network.JellyfinClientProvider
 import com.musicplayer.core.network.ServerUrlNormalizer
 import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
 import com.musicplayer.data.worker.DownloadWorker
+import com.musicplayer.data.worker.LibrarySyncWorker
 import com.musicplayer.data.worker.OfflineSyncWorker
 import com.musicplayer.data.worker.PlaylistSyncWorker
+import com.musicplayer.player.engine.AudioStreamCache
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -66,6 +68,7 @@ class JellyfinAuthRepository @Inject constructor(
     private val preferencesDataStore: UserPreferencesDataStore,
     private val wireGuardTunnelManager: WireGuardTunnelManager,
     private val lyricsRepository: LyricsRepository,
+    private val audioStreamCache: AudioStreamCache,
     private val database: MusicPlayerDatabase,
     @param:Dispatcher(AppDispatcher.IO) private val ioDispatcher: CoroutineDispatcher,
 ) : AuthRepository {
@@ -226,8 +229,10 @@ class JellyfinAuthRepository @Inject constructor(
             workManager.cancelAllWorkByTag(DownloadWorker.TAG_DOWNLOAD)
             workManager.cancelUniqueWork(OfflineSyncWorker.UNIQUE_WORK_NAME)
             workManager.cancelAllWorkByTag(PlaylistSyncWorker.TAG_PLAYLIST_SYNC)
+            workManager.cancelAllWorkByTag(LibrarySyncWorker.TAG_LIBRARY_SYNC)
         }
         lyricsRepository.clearCache()
+        audioStreamCache.clearCache()
         wireGuardTunnelManager.clearPendingServerUrl()
         authSessionStore.clearSession()
         clientProvider.clear()

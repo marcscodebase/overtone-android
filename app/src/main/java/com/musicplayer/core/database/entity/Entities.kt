@@ -41,6 +41,8 @@ data class TrackEntity(
     val lastPlayedAt: Long? = null,
     val hasLyrics: Boolean = false,
     val primaryImageTag: String? = null,
+    val albumPrimaryImageTag: String? = null,
+    val hasOwnPrimaryImage: Boolean = false,
     val year: Int? = null,
     val premiereDate: Long? = null,
     val genresJson: String? = null,
@@ -159,4 +161,13 @@ data class PendingSyncActionEntity(
     val payloadJson: String,
     val createdAt: Long,
     val retryCount: Int = 0,
+)
+
+@Entity(tableName = "lyrics_cache")
+data class LyricsCacheEntity(
+    @PrimaryKey val trackId: String,
+    val lyricsJson: String? = null,
+    val isSynced: Boolean = false,
+    val source: String = "JELLYFIN",
+    val cachedAt: Long,
 )

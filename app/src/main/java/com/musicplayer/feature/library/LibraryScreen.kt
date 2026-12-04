@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,10 +75,12 @@ import com.musicplayer.core.model.PlaylistFolderGroup
 import com.musicplayer.feature.library.playlist.MovePlaylistToFolderDialog
 import com.musicplayer.feature.library.playlist.PlaylistNameDialog
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryContent(
     state: LibraryUiState,
     existingFolders: List<String>,
+    onRefresh: () -> Unit,
     onFilterSelected: (LibraryFilter) -> Unit,
     onClearFilter: () -> Unit,
     onSortSelected: (LibrarySort) -> Unit,
@@ -101,7 +105,12 @@ fun LibraryContent(
         onBack = onClosePlaylistFolder,
     )
 
-    Column(modifier = modifier.fillMaxSize()) {
+    PullToRefreshBox(
+        isRefreshing = state.isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier.fillMaxSize(),
+    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         // Spotify-style toggleable filter chips
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -307,6 +316,7 @@ fun LibraryContent(
                 }
             }
         }
+    }
     }
 
     playlistPendingFolderMove?.let { playlist ->
