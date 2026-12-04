@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -68,9 +69,13 @@ class LibraryViewModel @Inject constructor(
             initialValue = emptyList(),
         )
 
-    private val selectedFilter = MutableStateFlow<LibraryFilter?>(null)
-    private val selectedSort = MutableStateFlow(LibrarySort.ALPHABETICAL)
-    private val selectedPlaylistFolder = MutableStateFlow<String?>(null)
+    private data class SelectionState(
+        val filter: LibraryFilter? = null,
+        val sort: LibrarySort = LibrarySort.ALPHABETICAL,
+        val playlistFolder: String? = null,
+    )
+
+    private val selectionState = MutableStateFlow(SelectionState())
 
     private val pinnedKeysFlow = preferencesDataStore.userPreferences
         .map { it.pinnedLibraryKeys }
@@ -102,16 +107,14 @@ class LibraryViewModel @Inject constructor(
     }
 
     private val controlsFlow = combine(
-        selectedFilter,
-        selectedSort,
-        selectedPlaylistFolder,
+        selectionState,
         pinnedKeysFlow,
         offlineStateProvider.offlineStatus,
-    ) { filter, sort, folder, pinnedKeys, offline ->
+    ) { selection, pinnedKeys, offline ->
         LibraryControls(
-            filter = filter,
-            sort = sort,
-            folder = folder,
+            filter = selection.filter,
+            sort = selection.sort,
+            folder = selection.playlistFolder,
             pinnedKeys = pinnedKeys,
             offlineStatus = offline,
         )
@@ -183,8 +186,7 @@ class LibraryViewModel @Inject constructor(
     fun onToggleOfflineMode() {
         val target = !offlineStateProvider.offlineStatus.value.manualOfflineMode
         if (target) {
-            selectedFilter.value = LibraryFilter.DOWNLOADED
-            selectedPlaylistFolder.value = null
+            selectionState.update { it.copy(filter = LibraryFilter.DOWNLOADED, playlistFolder = null) }
         }
         viewModelScope.launch {
             offlineStateProvider.setManualOfflineMode(target)
@@ -207,24 +209,27 @@ class LibraryViewModel @Inject constructor(
      * selects the chip cleanly without toggling it off.
      */
     fun onFilterSelected(filter: LibraryFilter?, forceSelect: Boolean = false) {
-        val next = if (!forceSelect && filter != null && selectedFilter.value == filter) {
-            null
-        } else {
-            filter
+        selectionState.update { current ->
+            val next = if (!forceSelect && filter != null && current.filter == filter) {
+                null
+            } else {
+                filter
+            }
+            val nextFolder = if (next != null && next != LibraryFilter.PLAYLISTS) {
+                null
+            } else {
+                current.playlistFolder
+            }
+            current.copy(filter = next, playlistFolder = nextFolder)
         }
-        if (next != null && next != LibraryFilter.PLAYLISTS) {
-            selectedPlaylistFolder.value = null
-        }
-        selectedFilter.value = next
     }
 
     fun onClearFilter() {
-        selectedFilter.value = null
-        selectedPlaylistFolder.value = null
+        selectionState.update { it.copy(filter = null, playlistFolder = null) }
     }
 
     fun onSortSelected(sort: LibrarySort) {
-        selectedSort.value = sort
+        selectionState.update { it.copy(sort = sort) }
     }
 
     fun onTogglePin(pinKey: String) {
@@ -234,11 +239,11 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun onOpenPlaylistFolder(folderName: String) {
-        selectedPlaylistFolder.value = folderName
+        selectionState.update { it.copy(playlistFolder = folderName) }
     }
 
     fun onClosePlaylistFolder() {
-        selectedPlaylistFolder.value = null
+        selectionState.update { it.copy(playlistFolder = null) }
     }
 
     fun onShuffleLibrary() {
@@ -321,8 +326,12 @@ class LibraryViewModel @Inject constructor(
 
     fun onRenameFolder(oldFolderName: String, newFolderName: String) {
         val normalizedNew = PlaylistFolderCodec.normalizeFolderName(newFolderName) ?: return
-        if (selectedPlaylistFolder.value?.equals(oldFolderName, ignoreCase = true) == true) {
-            selectedPlaylistFolder.value = normalizedNew
+        selectionState.update { current ->
+            if (current.playlistFolder?.equals(oldFolderName, ignoreCase = true) == true) {
+                current.copy(playlistFolder = normalizedNew)
+            } else {
+                current
+            }
         }
         viewModelScope.launch {
             playlistRepository.renameFolder(oldFolderName, normalizedNew)
@@ -330,8 +339,12 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun onUngroupFolder(folderName: String) {
-        if (selectedPlaylistFolder.value?.equals(folderName, ignoreCase = true) == true) {
-            selectedPlaylistFolder.value = null
+        selectionState.update { current ->
+            if (current.playlistFolder?.equals(folderName, ignoreCase = true) == true) {
+                current.copy(playlistFolder = null)
+            } else {
+                current
+            }
         }
         viewModelScope.launch {
             playlistRepository.renameFolder(folderName, null)
