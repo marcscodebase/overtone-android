@@ -3,6 +3,8 @@ package com.musicplayer.data.repository
 import com.musicplayer.core.common.AppDispatcher
 import com.musicplayer.core.common.Dispatcher
 import com.musicplayer.core.database.dao.DownloadDao
+import com.musicplayer.core.database.dao.LyricsCacheDao
+import com.musicplayer.core.database.entity.LyricsCacheEntity
 import com.musicplayer.core.model.DownloadStatus
 import com.musicplayer.core.model.LyricLine
 import com.musicplayer.core.model.LyricsParser
@@ -16,6 +18,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,7 +27,7 @@ import javax.inject.Singleton
 
 interface LyricsRepository {
     suspend fun getLyrics(trackId: String): TrackLyrics?
-    fun clearCache() {}
+    suspend fun clearCache() {}
 }
 
 @Serializable
@@ -36,6 +39,12 @@ internal data class JellyfinLyricsResponseDto(
 internal data class JellyfinLyricLineDto(
     @SerialName("Text") val text: String? = null,
     @SerialName("Start") val startTicks: Long? = null,
+)
+
+@Serializable
+internal data class CachedLyricLineDto(
+    val text: String,
+    val startTimeMs: Long? = null,
 )
 
 object JellyfinLyricsMapper {
@@ -71,6 +80,7 @@ class JellyfinLyricsRepository @Inject constructor(
     private val clientProvider: JellyfinClientProvider,
     private val offlineStateProvider: OfflineStateProvider,
     private val downloadDao: DownloadDao,
+    private val lyricsCacheDao: LyricsCacheDao,
     private val embeddedLyricsReader: EmbeddedLyricsReader,
     @param:PlaybackOkHttpClient private val okHttpClient: OkHttpClient,
     private val json: Json,
@@ -78,27 +88,46 @@ class JellyfinLyricsRepository @Inject constructor(
 ) : LyricsRepository {
 
     private val cacheLock = Any()
-    private val cache = object : LinkedHashMap<String, TrackLyrics?>(32, 0.75f, true) {
+    private val memoryCache = object : LinkedHashMap<String, TrackLyrics?>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TrackLyrics?>?): Boolean {
-            return size > MAX_CACHE_ENTRIES
+            return size > MAX_MEMORY_CACHE_ENTRIES
         }
     }
 
-    override fun clearCache() {
+    override suspend fun clearCache() {
         synchronized(cacheLock) {
-            cache.clear()
+            memoryCache.clear()
+        }
+        withContext(ioDispatcher) {
+            lyricsCacheDao.clearAll()
         }
     }
 
     override suspend fun getLyrics(trackId: String): TrackLyrics? = withContext(ioDispatcher) {
         synchronized(cacheLock) {
-            if (cache.containsKey(trackId)) {
-                return@withContext cache[trackId]
+            if (memoryCache.containsKey(trackId)) {
+                return@withContext memoryCache[trackId]
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val isOffline = offlineStateProvider.offlineStatus.value.isOffline
+        val persisted = lyricsCacheDao.getByTrackId(trackId)
+        if (persisted != null) {
+            val decoded = decodeCached(persisted)
+            val ttl = if (decoded != null) POSITIVE_CACHE_TTL_MS else NEGATIVE_CACHE_TTL_MS
+            val isFresh = (now - persisted.cachedAt) < ttl
+            if (isOffline || isFresh) {
+                val resolved = decoded ?: fetchFromLocalFile(trackId)
+                synchronized(cacheLock) {
+                    memoryCache[trackId] = resolved
+                }
+                return@withContext resolved
             }
         }
 
         // 1. Prefer Jellyfin Lyrics API when online
-        val fromRemote = if (!offlineStateProvider.offlineStatus.value.isOffline) {
+        val fromRemote = if (!isOffline) {
             fetchFromJellyfin(trackId)
         } else {
             null
@@ -107,12 +136,47 @@ class JellyfinLyricsRepository @Inject constructor(
         // 2. Fall back to embedded tags in local MediaStore file
         val resolved = fromRemote ?: fetchFromLocalFile(trackId)
 
-        if (resolved != null || !offlineStateProvider.offlineStatus.value.isOffline) {
+        if (resolved != null || !isOffline) {
             synchronized(cacheLock) {
-                cache[trackId] = resolved
+                memoryCache[trackId] = resolved
             }
+            lyricsCacheDao.upsert(encodeCached(trackId, resolved, now))
         }
         resolved
+    }
+
+    private fun encodeCached(trackId: String, lyrics: TrackLyrics?, cachedAt: Long): LyricsCacheEntity {
+        if (lyrics == null) {
+            return LyricsCacheEntity(
+                trackId = trackId,
+                lyricsJson = null,
+                isSynced = false,
+                source = LyricsSource.JELLYFIN.name,
+                cachedAt = cachedAt,
+            )
+        }
+        val payload = lyrics.lines.map { CachedLyricLineDto(it.text, it.startTimeMs) }
+        return LyricsCacheEntity(
+            trackId = trackId,
+            lyricsJson = json.encodeToString(payload),
+            isSynced = lyrics.isSynced,
+            source = lyrics.source.name,
+            cachedAt = cachedAt,
+        )
+    }
+
+    private fun decodeCached(entity: LyricsCacheEntity): TrackLyrics? {
+        val raw = entity.lyricsJson?.takeIf { it.isNotBlank() } ?: return null
+        val lines = runCatching {
+            json.decodeFromString<List<CachedLyricLineDto>>(raw)
+                .map { LyricLine(text = it.text, startTimeMs = it.startTimeMs) }
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        val source = runCatching { LyricsSource.valueOf(entity.source) }.getOrDefault(LyricsSource.JELLYFIN)
+        return TrackLyrics(
+            lines = lines,
+            isSynced = entity.isSynced,
+            source = source,
+        )
     }
 
     private fun fetchFromJellyfin(trackId: String): TrackLyrics? {
@@ -141,6 +205,8 @@ class JellyfinLyricsRepository @Inject constructor(
     }
 
     companion object {
-        private const val MAX_CACHE_ENTRIES = 32
+        private const val MAX_MEMORY_CACHE_ENTRIES = 64
+        private const val POSITIVE_CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L // 7 days
+        private const val NEGATIVE_CACHE_TTL_MS = 24L * 60L * 60L * 1000L // 24 hours
     }
 }

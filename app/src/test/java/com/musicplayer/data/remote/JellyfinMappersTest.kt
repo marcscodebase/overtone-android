@@ -108,6 +108,7 @@ class JellyfinMappersTest {
         assertEquals(12, entity.playCount)
         assertTrue(entity.hasLyrics)
         assertEquals("img-tag-1", entity.primaryImageTag)
+        assertTrue(entity.hasOwnPrimaryImage)
         assertEquals(1971, entity.year)
         assertTrue((entity.premiereDate ?: 0L) != 0L)
         assertEquals(

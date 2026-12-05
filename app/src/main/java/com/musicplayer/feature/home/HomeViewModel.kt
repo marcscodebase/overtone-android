@@ -110,7 +110,7 @@ class HomeViewModel @Inject constructor(
     private val statusBundle = combine(
         activeTrackId,
         offlineStateProvider.offlineStatus,
-        isRefreshing,
+        combine(isRefreshing, libraryRepository.isSyncing) { local, repo -> local || repo },
         errorMessage,
     ) { activeId, offline, refreshing, error ->
         HomeStatusBundle(activeId, offline, refreshing, error)

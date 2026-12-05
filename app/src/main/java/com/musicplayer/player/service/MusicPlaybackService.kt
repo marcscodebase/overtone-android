@@ -11,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -31,10 +32,13 @@ import com.musicplayer.core.database.dao.TrackDao
 import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.AudioOutputType
 import com.musicplayer.core.model.ReplayGainMode
+import com.musicplayer.core.network.NetworkMonitor
+import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
 import com.musicplayer.data.repository.SyncRepository
 import com.musicplayer.player.PlaybackController
 import com.musicplayer.player.PlaybackOkHttpClient
 import com.musicplayer.player.engine.AudioOutputMonitor
+import com.musicplayer.player.engine.AudioStreamCache
 import com.musicplayer.player.engine.ReconfigurableAudioSink
 import com.musicplayer.player.engine.ReplayGainAudioProcessor
 import com.musicplayer.player.engine.ReplayGainMath
@@ -51,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -89,6 +94,18 @@ class MusicPlaybackService : MediaLibraryService() {
     @Inject
     lateinit var playbackController: PlaybackController
 
+    @Inject
+    lateinit var coilBitmapLoader: CoilBitmapLoader
+
+    @Inject
+    lateinit var audioStreamCache: AudioStreamCache
+
+    @Inject
+    lateinit var wireGuardTunnelManager: WireGuardTunnelManager
+
+    @Inject
+    lateinit var networkMonitor: NetworkMonitor
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val currentMediaId = MutableStateFlow<String?>(null)
     private val currentTrackIsFavorite = MutableStateFlow(false)
@@ -105,7 +122,11 @@ class MusicPlaybackService : MediaLibraryService() {
         super.onCreate()
 
         val httpDataSourceFactory = OkHttpDataSource.Factory(playbackOkHttpClient)
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
+        val cacheDataSourceFactory = CacheDataSource.Factory()
+            .setCache(audioStreamCache.cache)
+            .setUpstreamDataSourceFactory(httpDataSourceFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val dataSourceFactory = DefaultDataSource.Factory(this, cacheDataSourceFactory)
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
@@ -250,10 +271,35 @@ class MusicPlaybackService : MediaLibraryService() {
             },
         )
             .setSessionActivity(sessionActivityIntent)
+            .setBitmapLoader(coilBitmapLoader)
             .setMediaButtonPreferences(listOf(buildFavoriteCommandButton(isFavorite = false)))
             .build()
 
         observeCurrentTrackFavoriteState()
+        observeNetworkRecoveryForNotificationArtwork()
+    }
+
+    private fun observeNetworkRecoveryForNotificationArtwork() {
+        serviceScope.launch {
+            combine(
+                networkMonitor.networkState.map { it.isConnected }.distinctUntilChanged(),
+                wireGuardTunnelManager.routingReadyGeneration,
+            ) { isConnected, routeGen ->
+                isConnected to routeGen
+            }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { (isConnected, _) ->
+                    if (!isConnected) return@collect
+                    val currentArtworkUri = exoPlayer?.currentMediaItem?.mediaMetadata?.artworkUri
+                    if (coilBitmapLoader.hasFailedLoadFor(currentArtworkUri)) {
+                        coilBitmapLoader.clearFailedMarker(currentArtworkUri)
+                        mediaLibrarySession?.setMediaButtonPreferences(
+                            listOf(buildFavoriteCommandButton(currentTrackIsFavorite.value)),
+                        )
+                    }
+                }
+        }
     }
 
     @kotlin.OptIn(ExperimentalCoroutinesApi::class)

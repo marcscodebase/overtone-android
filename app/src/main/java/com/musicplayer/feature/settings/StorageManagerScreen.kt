@@ -101,6 +101,7 @@ fun StorageManagerRoute(
         onRetryTrack = viewModel::onRetryTrack,
         onCancelTrack = viewModel::onCancelTrack,
         onClearAllDownloads = viewModel::onClearAllDownloads,
+        onClearAppCache = viewModel::onClearAppCache,
     )
 }
 
@@ -114,6 +115,7 @@ fun StorageManagerScreen(
     onRetryTrack: (String) -> Unit,
     onCancelTrack: (String) -> Unit,
     onClearAllDownloads: () -> Unit,
+    onClearAppCache: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showClearAllDialog by rememberSaveable { mutableStateOf(false) }
@@ -221,6 +223,54 @@ fun StorageManagerScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    }
+                }
+            }
+
+            item(key = "cache_summary_card") {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.storage_cache_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.storage_cache_breakdown,
+                                        Formatters.formatBytes(state.cacheSummary.audioStreamCacheBytes),
+                                        Formatters.formatBytes(state.cacheSummary.artworkCacheBytes),
+                                        state.cacheSummary.cachedLyricsCount,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            OutlinedButton(
+                                onClick = onClearAppCache,
+                                enabled = !state.isBusy && (
+                                    state.cacheSummary.totalCacheBytes > 0L ||
+                                        state.cacheSummary.cachedLyricsCount > 0
+                                    ),
+                            ) {
+                                Text(stringResource(R.string.storage_cache_clear))
+                            }
                         }
                     }
                 }

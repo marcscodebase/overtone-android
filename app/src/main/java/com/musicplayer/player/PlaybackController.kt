@@ -1603,6 +1603,10 @@ class MediaControllerPlaybackController @Inject constructor(
             if (transcodedBitrateKbps != null) {
                 putInt(EXTRA_TRANSCODED_BITRATE_KBPS, transcodedBitrateKbps)
             }
+            val effectiveLocalUri = localUri ?: uri.takeIf { isLocal }
+            if (!effectiveLocalUri.isNullOrBlank()) {
+                putString(EXTRA_LOCAL_URI, effectiveLocalUri)
+            }
         }
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
@@ -1627,6 +1631,7 @@ class MediaControllerPlaybackController @Inject constructor(
     companion object {
         private const val EXTRA_IS_LOCAL = "com.musicplayer.extra.IS_LOCAL"
         private const val EXTRA_TRANSCODED_BITRATE_KBPS = "com.musicplayer.extra.TRANSCODED_BITRATE_KBPS"
+        internal const val EXTRA_LOCAL_URI = "com.musicplayer.extra.LOCAL_URI"
         private const val POSITION_POLL_INTERVAL_MS = 250L
         private const val PROGRESS_REPORT_INTERVAL_MS = 15_000L
         private const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L

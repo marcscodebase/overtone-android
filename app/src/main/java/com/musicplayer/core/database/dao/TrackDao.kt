@@ -2,6 +2,7 @@ package com.musicplayer.core.database.dao
 
 import androidx.room.Dao
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import com.musicplayer.core.database.entity.TrackEntity
 import kotlinx.coroutines.flow.Flow
@@ -14,6 +15,23 @@ interface TrackDao {
 
     @Query("SELECT * FROM tracks")
     suspend fun getAllSnapshot(): List<TrackEntity>
+
+    @Query("SELECT id FROM tracks")
+    suspend fun getAllIds(): List<String>
+
+    @Query("SELECT id FROM tracks WHERE isFavorite = 1")
+    suspend fun getFavoriteIds(): List<String>
+
+    @Query("DELETE FROM tracks WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
+
+    @Transaction
+    suspend fun pruneStaleTracks(validIds: Set<String>, protectedIds: Set<String> = emptySet()) {
+        val staleIds = getAllIds().filterNot { it in validIds || it in protectedIds }
+        staleIds.chunked(500).forEach { chunk ->
+            deleteByIds(chunk)
+        }
+    }
 
     @Query("SELECT * FROM tracks WHERE albumId = :albumId ORDER BY COALESCE(discNumber, 1) ASC, COALESCE(trackNumber, 0) ASC, title COLLATE NOCASE ASC")
     fun observeByAlbum(albumId: String): Flow<List<TrackEntity>>

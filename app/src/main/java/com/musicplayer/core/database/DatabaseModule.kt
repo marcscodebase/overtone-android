@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.musicplayer.core.database.dao.AlbumDao
 import com.musicplayer.core.database.dao.ArtistDao
 import com.musicplayer.core.database.dao.DownloadDao
+import com.musicplayer.core.database.dao.LyricsCacheDao
 import com.musicplayer.core.database.dao.PendingSyncActionDao
 import com.musicplayer.core.database.dao.PlaybackQueueDao
 import com.musicplayer.core.database.dao.PlaylistDao
@@ -34,6 +35,7 @@ object DatabaseModule {
             MusicPlayerDatabase.MIGRATION_2_3,
             MusicPlayerDatabase.MIGRATION_3_4,
             MusicPlayerDatabase.MIGRATION_4_5,
+            MusicPlayerDatabase.MIGRATION_5_6,
         )
         .build()
 
@@ -58,4 +60,7 @@ object DatabaseModule {
     @Provides
     fun providePendingSyncActionDao(db: MusicPlayerDatabase): PendingSyncActionDao =
         db.pendingSyncActionDao()
+
+    @Provides
+    fun provideLyricsCacheDao(db: MusicPlayerDatabase): LyricsCacheDao = db.lyricsCacheDao()
 }

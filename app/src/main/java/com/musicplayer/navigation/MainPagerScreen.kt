@@ -331,6 +331,7 @@ private fun LibraryPagerPage(
     LibraryContent(
         state = state,
         existingFolders = existingFolders,
+        onRefresh = viewModel::refreshLibrary,
         onFilterSelected = { filter -> viewModel.onFilterSelected(filter) },
         onClearFilter = viewModel::onClearFilter,
         onSortSelected = viewModel::onSortSelected,
@@ -359,6 +360,7 @@ private fun CatalogPagerPage(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     CatalogContent(
         state = state,
+        onRefresh = viewModel::refreshCatalog,
         onTabSelected = viewModel::onTabSelected,
         onSortSelected = viewModel::onSortSelected,
         onAlbumClick = onAlbumClick,
@@ -408,14 +410,13 @@ private fun CompactTopTabBar(
                 onClick = { onSelectPage(2) },
             )
             Spacer(modifier = Modifier.weight(1f))
-            if (selectedPage == 0) {
-                IconButton(onClick = onRefreshClick) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.action_refresh),
-                    )
-                }
-            } else {
+            IconButton(onClick = onRefreshClick) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = stringResource(R.string.action_refresh),
+                )
+            }
+            if (selectedPage != 0) {
                 FilledTonalIconToggleButton(
                     checked = manualOfflineMode,
                     onCheckedChange = { onToggleOfflineMode() },

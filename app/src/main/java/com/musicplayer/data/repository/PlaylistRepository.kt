@@ -10,11 +10,13 @@ import com.musicplayer.core.database.entity.PlaylistEntity
 import com.musicplayer.core.database.entity.PlaylistTrackCrossRef
 import com.musicplayer.core.datastore.AuthSessionStore
 import com.musicplayer.core.datastore.UserPreferencesDataStore
+import com.musicplayer.core.model.DownloadOwnerType
 import com.musicplayer.core.model.Playlist
 import com.musicplayer.core.model.PlaylistFolderCodec
 import com.musicplayer.core.model.PlaylistTrackEntry
 import com.musicplayer.core.network.JellyfinClientProvider
 import com.musicplayer.core.network.NetworkMonitor
+import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
 import com.musicplayer.data.remote.JellyfinArtworkUrlBuilder
 import com.musicplayer.data.remote.JellyfinMappers.toDomain
 import com.musicplayer.data.worker.PlaylistSyncScheduler
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.api.client.extensions.itemUpdateApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.playlistsApi
@@ -89,6 +92,7 @@ interface PlaylistRepository {
 class JellyfinPlaylistRepository @Inject constructor(
     private val clientProvider: JellyfinClientProvider,
     private val networkMonitor: NetworkMonitor,
+    private val wireGuardTunnelManager: WireGuardTunnelManager,
     private val authSessionStore: AuthSessionStore,
     private val preferencesDataStore: UserPreferencesDataStore,
     private val libraryRepository: LibraryRepository,
@@ -111,11 +115,7 @@ class JellyfinPlaylistRepository @Inject constructor(
             rows.map { row ->
                 PlaylistTrackEntry(
                     track = row.track.toDomain(
-                        artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(
-                            trackId = row.track.id,
-                            albumId = row.track.albumId,
-                            imageTag = row.track.primaryImageTag,
-                        ),
+                        artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(row.track),
                         downloadRecord = downloads[row.track.id],
                     ),
                     playlistItemId = row.playlistItemId,
@@ -297,12 +297,54 @@ class JellyfinPlaylistRepository @Inject constructor(
 
     override suspend fun deletePlaylist(playlistId: String): AppResult<Unit> =
         withContext(ioDispatcher) {
-            val playlistUuid = parseUuid(playlistId)
+            val normalizedId = PlaylistFolderCodec.normalizeJellyfinId(playlistId)
+            val playlistUuid = parseUuid(normalizedId)
                 ?: return@withContext AppResult.Error(AppError.Validation("Invalid playlist ID"))
 
-            runPlaylistCall {
+            // Tombstone locally before deleting so no concurrent in-flight sync can resurrect it.
+            libraryRepository.markPlaylistDeletedLocally(normalizedId)
+            syncRepository.purgePendingPlaylistActions(normalizedId)
+            playlistDao.deletePlaylistAndRefs(normalizedId)
+            downloadDao.deleteRefsForOwner(DownloadOwnerType.PLAYLIST, normalizedId)
+            preferencesDataStore.removeLibraryPin("playlist:$normalizedId")
+
+            val payload = PlaylistMutationPayload(
+                operation = PlaylistMutationPayload.OP_DELETE_PLAYLIST,
+                playlistId = normalizedId,
+            )
+
+            if (isOffline()) {
+                syncRepository.enqueuePlaylistMutation(payload)
+                return@withContext AppResult.Success(Unit)
+            }
+
+            try {
+                wireGuardTunnelManager.awaitRoutingSettled()
                 clientProvider.getClient().libraryApi.deleteItem(itemId = playlistUuid)
-                playlistDao.deletePlaylistAndRefs(playlistId)
+                AppResult.Success(Unit)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (status: InvalidStatusException) {
+                when (status.status) {
+                    404 -> AppResult.Success(Unit) // Already deleted on Jellyfin server
+                    401, 403 -> {
+                        // Server refused deletion (missing delete permissions); re-sync authoritative state
+                        libraryRepository.clearLocalPlaylistDeletion(normalizedId)
+                        libraryRepository.syncPlaylistsOnly()
+                        AppResult.Error(
+                            AppError.Unauthorized(
+                                "Jellyfin refused playlist deletion (HTTP ${status.status}). Check user delete permissions.",
+                            ),
+                        )
+                    }
+                    else -> {
+                        syncRepository.enqueuePlaylistMutation(payload)
+                        AppResult.Success(Unit)
+                    }
+                }
+            } catch (_: Throwable) {
+                syncRepository.enqueuePlaylistMutation(payload)
+                AppResult.Success(Unit)
             }
         }
 

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 enum class CatalogTab {
@@ -44,6 +45,7 @@ data class CatalogUiState(
     val tracks: List<Track> = emptyList(),
     val activeTrackId: String? = null,
     val offlineStatus: OfflineStatus = OfflineStatus(),
+    val isRefreshing: Boolean = false,
 ) {
     val isOffline: Boolean get() = offlineStatus.isOffline
 }
@@ -125,10 +127,12 @@ class CatalogViewModel @Inject constructor(
         activeCatalogFlow,
         activeTrackId,
         offlineStateProvider.offlineStatus,
-    ) { state, activeId, offline ->
+        libraryRepository.isSyncing,
+    ) { state, activeId, offline, syncing ->
         state.copy(
             activeTrackId = activeId,
             offlineStatus = offline,
+            isRefreshing = syncing,
         )
     }
         .distinctUntilChanged()
@@ -137,6 +141,12 @@ class CatalogViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = CatalogUiState(),
         )
+
+    fun refreshCatalog() {
+        viewModelScope.launch {
+            libraryRepository.syncLibrary()
+        }
+    }
 
     fun onTabSelected(tab: CatalogTab) {
         selectedTab.value = tab

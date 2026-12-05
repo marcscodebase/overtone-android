@@ -6,6 +6,7 @@ import org.junit.Test
 class ProjectSetupTest {
     @Test
     fun applicationIdMatchesSpecification() {
-        assertEquals("io.saier.overtone", BuildConfig.APPLICATION_ID)
+        val expected = if (BuildConfig.DEBUG) "io.saier.overtone.debug" else "io.saier.overtone"
+        assertEquals(expected, BuildConfig.APPLICATION_ID)
     }
 }

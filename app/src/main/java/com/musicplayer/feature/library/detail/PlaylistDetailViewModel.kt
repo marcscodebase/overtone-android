@@ -3,6 +3,7 @@ package com.musicplayer.feature.library.detail
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.musicplayer.core.common.AppError
 import com.musicplayer.core.common.AppResult
 import com.musicplayer.core.model.DownloadOwnerType
 import com.musicplayer.core.model.DownloadStatus
@@ -131,7 +132,13 @@ class PlaylistDetailViewModel @Inject constructor(
             errorMessage.value = null
             when (val result = libraryRepository.syncPlaylistTracks(playlistId)) {
                 is AppResult.Success -> errorMessage.value = null
-                is AppResult.Error -> errorMessage.value = result.error.message
+                is AppResult.Error -> {
+                    if (result.error is AppError.NotFound) {
+                        isDeleted.value = true
+                    } else {
+                        errorMessage.value = result.error.message
+                    }
+                }
             }
             isSyncing.value = false
         }

@@ -8,6 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.musicplayer.core.database.dao.AlbumDao
 import com.musicplayer.core.database.dao.ArtistDao
 import com.musicplayer.core.database.dao.DownloadDao
+import com.musicplayer.core.database.dao.LyricsCacheDao
 import com.musicplayer.core.database.dao.PendingSyncActionDao
 import com.musicplayer.core.database.dao.PlaybackQueueDao
 import com.musicplayer.core.database.dao.PlaylistDao
@@ -16,6 +17,7 @@ import com.musicplayer.core.database.entity.AlbumEntity
 import com.musicplayer.core.database.entity.ArtistEntity
 import com.musicplayer.core.database.entity.DownloadRecordEntity
 import com.musicplayer.core.database.entity.DownloadRefEntity
+import com.musicplayer.core.database.entity.LyricsCacheEntity
 import com.musicplayer.core.database.entity.PendingSyncActionEntity
 import com.musicplayer.core.database.entity.PlaybackQueueEntity
 import com.musicplayer.core.database.entity.PlaylistEntity
@@ -33,8 +35,9 @@ import com.musicplayer.core.database.entity.TrackEntity
         DownloadRefEntity::class,
         PlaybackQueueEntity::class,
         PendingSyncActionEntity::class,
+        LyricsCacheEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(DatabaseConverters::class)
@@ -46,6 +49,7 @@ abstract class MusicPlayerDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
     abstract fun playbackQueueDao(): PlaybackQueueDao
     abstract fun pendingSyncActionDao(): PendingSyncActionDao
+    abstract fun lyricsCacheDao(): LyricsCacheDao
 
     companion object {
         const val DATABASE_NAME = "music_player.db"
@@ -77,6 +81,25 @@ abstract class MusicPlayerDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE tracks ADD COLUMN genresJson TEXT DEFAULT NULL")
                 db.execSQL("ALTER TABLE albums ADD COLUMN genresJson TEXT DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN albumPrimaryImageTag TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN hasOwnPrimaryImage INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `lyrics_cache` (
+                        `trackId` TEXT NOT NULL,
+                        `lyricsJson` TEXT,
+                        `isSynced` INTEGER NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `cachedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`trackId`)
+                    )
+                    """.trimIndent(),
+                )
             }
         }
     }

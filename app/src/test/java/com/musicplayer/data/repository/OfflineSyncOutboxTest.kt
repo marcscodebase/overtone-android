@@ -36,8 +36,12 @@ class OfflineSyncOutboxTest {
             playlistItemId = "item-99",
             toIndex = 3,
         )
+        val delete = PlaylistMutationPayload(
+            operation = PlaylistMutationPayload.OP_DELETE_PLAYLIST,
+            playlistId = "pl-1",
+        )
 
-        listOf(rename, add, remove, move).forEach { original ->
+        listOf(rename, add, remove, move, delete).forEach { original ->
             val encoded = json.encodeToString(original)
             val decoded = json.decodeFromString<PlaylistMutationPayload>(encoded)
             assertEquals(original, decoded)

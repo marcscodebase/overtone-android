@@ -1,7 +1,9 @@
 package com.musicplayer.data.repository
 
+import com.musicplayer.data.worker.LibrarySyncScheduler
 import com.musicplayer.data.worker.OfflineSyncScheduler
 import com.musicplayer.data.worker.PlaylistSyncScheduler
+import com.musicplayer.data.worker.WorkManagerLibrarySyncScheduler
 import com.musicplayer.data.worker.WorkManagerOfflineSyncScheduler
 import com.musicplayer.data.worker.WorkManagerPlaylistSyncScheduler
 import dagger.Binds
@@ -61,4 +63,10 @@ abstract class RepositoryModule {
     abstract fun bindPlaylistSyncScheduler(
         impl: WorkManagerPlaylistSyncScheduler,
     ): PlaylistSyncScheduler
+
+    @Binds
+    @Singleton
+    abstract fun bindLibrarySyncScheduler(
+        impl: WorkManagerLibrarySyncScheduler,
+    ): LibrarySyncScheduler
 }
