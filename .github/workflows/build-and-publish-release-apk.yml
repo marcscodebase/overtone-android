@@ -1,4 +1,4 @@
-name: Release
+name: Build & Publish Release APK
 
 on:
   push:
@@ -16,9 +16,10 @@ permissions:
 
 jobs:
   release:
+    name: Validate Tag, Build & Publish GitHub Release
     runs-on: ubuntu-latest
     steps:
-      - name: Resolve release tag
+      - name: Resolve & validate SemVer release tag
         id: tag
         shell: bash
         run: |
@@ -48,7 +49,7 @@ jobs:
           ref: ${{ steps.tag.outputs.value }}
           fetch-depth: 0
 
-      - name: Verify Gradle versionName & versionCode match SemVer tag
+      - name: Verify Gradle version & F-Droid changelog
         shell: bash
         run: |
           TAG="${{ steps.tag.outputs.value }}"
@@ -153,10 +154,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests & assemble release APK
+      - name: Run Android unit tests & assemble release APK
         run: ./gradlew testDebugUnitTest assembleRelease --no-daemon
 
-      - name: Prepare release artifacts & checksums
+      - name: Prepare release APK, SHA-256 checksum & notes
         shell: bash
         run: |
           TAG="${{ steps.tag.outputs.value }}"

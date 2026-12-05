@@ -1,4 +1,4 @@
-name: CI
+name: Test & Build Debug APK
 
 on:
   push:
@@ -12,6 +12,7 @@ concurrency:
 
 jobs:
   build-and-test:
+    name: WireGuard & Android Tests + Debug Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
