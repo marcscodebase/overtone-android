@@ -1,7 +1,18 @@
 package com.musicplayer.core.designsystem.component
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,13 +29,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -52,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -110,6 +119,12 @@ fun TrackRow(
             enableDismissFromEndToStart = false,
             modifier = modifier.fillMaxWidth(),
             backgroundContent = {
+                val isSwiping = dismissState.targetValue == SwipeToDismissBoxValue.StartToEnd
+                val swipeIconScale by animateFloatAsState(
+                    targetValue = if (isSwiping) 1.2f else 0.9f,
+                    animationSpec = ExpressiveMotion.playfulOvershoot(),
+                    label = "swipe_queue_icon_scale",
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -122,6 +137,10 @@ fun TrackRow(
                         imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
                         contentDescription = stringResource(R.string.queue_add_to_queue),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = swipeIconScale
+                            scaleY = swipeIconScale
+                        },
                     )
                     Text(
                         text = stringResource(R.string.queue_add_to_queue),
@@ -258,27 +277,37 @@ private fun TrackRowContent(
             Spacer(modifier = Modifier.width(8.dp))
         }
 
+        val titleColor by animateColorAsState(
+            targetValue = if (isPlaying) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            animationSpec = tween(durationMillis = 220),
+            label = "track_row_title_color",
+        )
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (isPlaying) {
-                    Icon(
-                        imageVector = Icons.Rounded.Equalizer,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
+                AnimatedVisibility(
+                    visible = isPlaying,
+                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.6f, animationSpec = ExpressiveMotion.snappySpring()) + expandHorizontally(),
+                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.6f) + shrinkHorizontally(),
+                ) {
+                    // Read LocalIsPlaybackPlaying strictly inside the active row so inactive
+                    // LazyColumn rows never recompose on play/pause toggles.
+                    AnimatedEqualizerBars(
+                        isAnimating = LocalIsPlaybackPlaying.current,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp),
                     )
                 }
                 Text(
                     text = track.title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (isPlaying) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
+                    color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -315,25 +344,12 @@ private fun TrackRowContent(
         )
 
         if (onSaveOrAddToPlaylist != null) {
-            IconButton(
+            AnimatedSaveIconButton(
+                isSaved = isTrackSaved,
                 onClick = onSaveOrAddToPlaylist,
+                iconSize = 20.dp,
                 modifier = Modifier.size(38.dp),
-            ) {
-                Icon(
-                    imageVector = if (isTrackSaved) {
-                        Icons.Rounded.CheckCircle
-                    } else {
-                        Icons.Rounded.AddCircleOutline
-                    },
-                    contentDescription = stringResource(R.string.playlist_save_to),
-                    tint = if (isTrackSaved) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            )
         }
 
         if (hasMenu) {
@@ -455,7 +471,7 @@ fun AlbumCarouselCard(
     Column(
         modifier = modifier
             .width(148.dp)
-            .clickable(onClick = onClick),
+            .bouncyClickable(pressedScale = 0.96f, shape = MaterialTheme.shapes.small, onClick = onClick),
     ) {
         ArtworkCard(
             imageUrl = album.artworkUrl,
@@ -490,7 +506,7 @@ fun PlaylistCarouselCard(
     Column(
         modifier = modifier
             .width(148.dp)
-            .clickable(onClick = onClick),
+            .bouncyClickable(pressedScale = 0.96f, shape = MaterialTheme.shapes.small, onClick = onClick),
     ) {
         ArtworkCard(
             imageUrl = playlist.artworkUrl,
@@ -529,7 +545,7 @@ fun ArtistCircleCard(
     Column(
         modifier = modifier
             .width(120.dp)
-            .clickable(onClick = onClick),
+            .bouncyClickable(pressedScale = 0.95f, shape = MaterialTheme.shapes.small, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         ArtworkCard(
@@ -625,12 +641,16 @@ fun CollectionDetailHeader(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val playInteraction = remember { MutableInteractionSource() }
+            val shuffleInteraction = remember { MutableInteractionSource() }
             Button(
                 onClick = onPlayClick,
                 enabled = canPlay,
+                interactionSource = playInteraction,
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp),
+                    .height(48.dp)
+                    .pressScale(playInteraction, pressedScale = 0.95f, enabled = canPlay),
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
@@ -639,9 +659,11 @@ fun CollectionDetailHeader(
             FilledTonalButton(
                 onClick = onShuffleClick,
                 enabled = canPlay,
+                interactionSource = shuffleInteraction,
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp),
+                    .height(48.dp)
+                    .pressScale(shuffleInteraction, pressedScale = 0.95f, enabled = canPlay),
             ) {
                 Icon(Icons.Rounded.Shuffle, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
