@@ -114,6 +114,7 @@
     <string name="settings_left_handed_mode_subtitle">Moves fast-scroller, floating buttons, and one-handed player controls to the left side</string>
 
     <string name="player_play_pause">Play or pause</string>
+    <string name="player_progress_slider">Playback progress</string>
     <string name="player_next">Next track</string>
     <string name="player_previous">Previous track</string>
     <string name="player_shuffle">Toggle shuffle</string>

@@ -1,10 +1,15 @@
 package com.musicplayer.feature.player
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,7 +59,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -69,10 +72,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.musicplayer.R
+import com.musicplayer.core.designsystem.component.AnimatedEqualizerBars
 import com.musicplayer.core.designsystem.component.ArtworkCard
 import com.musicplayer.core.designsystem.component.EmptyState
+import com.musicplayer.core.designsystem.component.ExpressiveMotion
+import com.musicplayer.core.designsystem.component.LocalIsPlaybackPlaying
 import com.musicplayer.core.designsystem.component.LocalLeftHandedMode
 import com.musicplayer.core.designsystem.component.TrackRow
+import com.musicplayer.core.designsystem.component.bouncyClickable
+import com.musicplayer.core.designsystem.component.pressScale
 import com.musicplayer.core.model.Track
 import com.musicplayer.player.PlaybackState
 import kotlinx.coroutines.launch
@@ -177,21 +185,32 @@ fun QueueSheet(
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 if (currentPage == 0 && state.shuffleEnabled && (manualTracks.size + contextTracks.size) >= 2) {
+                    val reshuffleSpin = remember { Animatable(0f) }
+                    val reshuffleInteraction = remember { MutableInteractionSource() }
                     FilledTonalIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            coroutineScope.launch {
+                                reshuffleSpin.snapTo(0f)
+                                reshuffleSpin.animateTo(360f, animationSpec = ExpressiveMotion.playfulOvershoot())
+                            }
                             onReshuffleQueue()
                         },
+                        interactionSource = reshuffleInteraction,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
-                        modifier = Modifier.size(38.dp),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .pressScale(reshuffleInteraction, pressedScale = 0.86f),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
                             contentDescription = stringResource(R.string.queue_reshuffle),
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = reshuffleSpin.value },
                         )
                     }
                 }
@@ -441,16 +460,29 @@ private fun QueueTabPill(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    Surface(
-        color = if (selected) {
+    val backgroundColor by animateColorAsState(
+        targetValue = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
             Color.Transparent
         },
+        animationSpec = tween(durationMillis = 220),
+        label = "queue_tab_bg",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(durationMillis = 220),
+        label = "queue_tab_text",
+    )
+    Surface(
+        color = backgroundColor,
         shape = CircleShape,
         modifier = Modifier
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .bouncyClickable(pressedScale = 0.93f, shape = CircleShape, onClick = onClick),
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -460,11 +492,7 @@ private fun QueueTabPill(
                 text = label,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                color = textColor,
             )
         }
     }
@@ -499,6 +527,17 @@ private fun DraggableQueueItem(
         )
     }
 
+    val dragScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.025f else 1f,
+        animationSpec = ExpressiveMotion.snappySpring(),
+        label = "queue_drag_scale",
+    )
+    val dragElevation by animateFloatAsState(
+        targetValue = if (isDragging) 14f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "queue_drag_elevation",
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -506,9 +545,9 @@ private fun DraggableQueueItem(
             .onSizeChanged { size -> onRowHeightMeasured(size.height.toFloat()) }
             .graphicsLayer {
                 translationY = if (isDragging) dragOffsetY else 0f
-                scaleX = if (isDragging) 1.02f else 1f
-                scaleY = if (isDragging) 1.02f else 1f
-                shadowElevation = if (isDragging) 14f else 0f
+                scaleX = dragScale
+                scaleY = dragScale
+                shadowElevation = dragElevation
             },
     ) {
         QueueRowContent(
@@ -581,11 +620,10 @@ private fun QueueRowContent(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (isActive) {
-                    Icon(
-                        imageVector = Icons.Rounded.Equalizer,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
+                    AnimatedEqualizerBars(
+                        isAnimating = LocalIsPlaybackPlaying.current,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp),
                     )
                 }
                 Text(

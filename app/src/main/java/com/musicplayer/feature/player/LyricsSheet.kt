@@ -1,7 +1,13 @@
 package com.musicplayer.feature.player
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +24,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,14 +48,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import com.musicplayer.R
+import com.musicplayer.core.designsystem.component.AnimatedPlayPauseIcon
 import com.musicplayer.core.designsystem.component.EmptyState
+import com.musicplayer.core.designsystem.component.ExpressiveMotion
+import com.musicplayer.core.designsystem.component.pressScale
 import com.musicplayer.core.model.LyricsParser
 import com.musicplayer.core.model.LyricsSource
 import com.musicplayer.core.model.TrackLyrics
@@ -192,19 +205,30 @@ fun LyricsSheet(
                                 }
                                 val animatedColor by animateColorAsState(
                                     targetValue = targetColor,
+                                    animationSpec = tween(durationMillis = 260),
                                     label = "lyricLineColor",
                                 )
+                                val lineScale by animateFloatAsState(
+                                    targetValue = if (isCurrent) 1.045f else 1f,
+                                    animationSpec = ExpressiveMotion.spatialSpring(),
+                                    label = "lyricLineScale",
+                                )
 
+                                val layoutDirection = LocalLayoutDirection.current
+                                val originX = if (layoutDirection == LayoutDirection.Rtl) 1f else 0f
                                 Text(
                                     text = line.text,
-                                    style = if (isCurrent) {
-                                        MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
-                                    } else {
-                                        MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
-                                    },
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                                    ),
                                     color = animatedColor,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .graphicsLayer {
+                                            scaleX = lineScale
+                                            scaleY = lineScale
+                                            transformOrigin = TransformOrigin(originX, 0.5f)
+                                        }
                                         .clip(MaterialTheme.shapes.medium)
                                         .then(
                                             if (line.startTimeMs != null) {
@@ -224,11 +248,27 @@ fun LyricsSheet(
                 }
             }
 
+            val progressAnim = remember { Animatable(playbackState.progressFraction.coerceIn(0f, 1f)) }
+            LaunchedEffect(track.id) {
+                progressAnim.snapTo(playbackState.progressFraction.coerceIn(0f, 1f))
+            }
+            LaunchedEffect(track.id, playbackState.progressFraction) {
+                val target = playbackState.progressFraction.coerceIn(0f, 1f)
+                if (abs(target - progressAnim.value) > 0.25f) {
+                    progressAnim.snapTo(target)
+                } else {
+                    progressAnim.animateTo(
+                        targetValue = target,
+                        animationSpec = tween(durationMillis = 320, easing = LinearEasing),
+                    )
+                }
+            }
             LinearProgressIndicator(
-                progress = { playbackState.progressFraction },
+                progress = { progressAnim.value },
+                strokeCap = StrokeCap.Round,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp),
+                    .height(2.5.dp),
             )
             Row(
                 modifier = Modifier
@@ -237,19 +277,33 @@ fun LyricsSheet(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val playInteraction = remember { MutableInteractionSource() }
+                val playCornerRadius by animateDpAsState(
+                    targetValue = if (playbackState.isPlaying) 16.dp else 26.dp,
+                    animationSpec = ExpressiveMotion.playfulOvershoot(),
+                    label = "lyrics_play_morph",
+                )
                 FilledIconButton(
-                    onClick = onTogglePlayPause,
-                    shape = CircleShape,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePlayPause()
+                    },
+                    interactionSource = playInteraction,
+                    shape = RoundedCornerShape(playCornerRadius),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
-                    modifier = Modifier.size(52.dp),
+                    modifier = Modifier
+                        .size(52.dp)
+                        .pressScale(playInteraction, pressedScale = 0.88f),
                 ) {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(R.string.player_play_pause),
-                        modifier = Modifier.size(28.dp),
+                    AnimatedPlayPauseIcon(
+                        isPlaying = playbackState.isPlaying,
+                        isBuffering = playbackState.isBuffering,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        iconSize = 28.dp,
+                        spinnerSize = 22.dp,
                     )
                 }
             }
