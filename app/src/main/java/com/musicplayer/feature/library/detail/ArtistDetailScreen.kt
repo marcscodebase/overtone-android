@@ -24,7 +24,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -48,6 +47,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musicplayer.R
 import com.musicplayer.core.designsystem.component.AlbumCarouselCard
+import com.musicplayer.core.designsystem.component.AnimatedFavoriteIconButton
 import com.musicplayer.core.designsystem.component.CollectionDetailHeader
 import com.musicplayer.core.designsystem.component.EmptyState
 import com.musicplayer.core.designsystem.component.OfflineStatusBanner
@@ -134,23 +134,10 @@ fun ArtistDetailScreen(
                 },
                 actions = {
                     state.artist?.let { artist ->
-                        IconButton(onClick = onToggleArtistFavorite) {
-                            Icon(
-                                imageVector = if (artist.isFavorite) {
-                                    Icons.Rounded.Favorite
-                                } else {
-                                    Icons.Rounded.FavoriteBorder
-                                },
-                                contentDescription = stringResource(
-                                    if (artist.isFavorite) R.string.favorite_remove else R.string.favorite_add,
-                                ),
-                                tint = if (artist.isFavorite) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
+                        AnimatedFavoriteIconButton(
+                            isFavorite = artist.isFavorite,
+                            onClick = onToggleArtistFavorite,
+                        )
                     }
                 },
             )

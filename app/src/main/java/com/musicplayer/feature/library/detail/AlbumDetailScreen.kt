@@ -11,8 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -29,6 +27,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musicplayer.R
 import com.musicplayer.core.common.Formatters
+import com.musicplayer.core.designsystem.component.AnimatedFavoriteIconButton
 import com.musicplayer.core.designsystem.component.CollectionDetailHeader
 import com.musicplayer.core.designsystem.component.EmptyState
 import com.musicplayer.core.designsystem.component.OfflineStatusBanner
@@ -141,23 +140,10 @@ fun AlbumDetailScreen(
                                 }
                             }
                         }
-                        IconButton(onClick = onToggleAlbumFavorite) {
-                            Icon(
-                                imageVector = if (album.isFavorite) {
-                                    Icons.Rounded.Favorite
-                                } else {
-                                    Icons.Rounded.FavoriteBorder
-                                },
-                                contentDescription = stringResource(
-                                    if (album.isFavorite) R.string.favorite_remove else R.string.favorite_add,
-                                ),
-                                tint = if (album.isFavorite) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
+                        AnimatedFavoriteIconButton(
+                            isFavorite = album.isFavorite,
+                            onClick = onToggleAlbumFavorite,
+                        )
                     }
                 },
             )
