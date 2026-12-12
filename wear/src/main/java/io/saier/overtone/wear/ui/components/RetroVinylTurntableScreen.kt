@@ -136,24 +136,7 @@ fun RetroVinylTurntableScreen(
 
     val primaryColor = MaterialTheme.colorScheme.primary
     val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val dynamicAccents = LocalOvertoneAccents.current
-    val nothingPlayingLabel = stringResource(R.string.vinyl_nothing_playing)
-    val (titlePart, artistPart) = remember(playback.title, playback.artistName) {
-        formatCurvedTitleAndArtist(
-            title = playback.title,
-            artist = playback.artistName,
-        )
-    }
-
-    val bottomGapHalfDeg = remember(playback.hasActiveTrack, titlePart, artistPart, nothingPlayingLabel) {
-        val displayedChars = if (playback.hasActiveTrack) {
-            titlePart.length + if (artistPart.isNotBlank()) artistPart.length + 3 else 0
-        } else {
-            nothingPlayingLabel.length
-        }
-        ((displayedChars * 2.70f) / 2f + 6.5f).coerceIn(18f, 50f)
-    }
 
     // Pure draw-phase progress provider lambda (never triggers recomposition!)
     val progressProvider: () -> Float = {
@@ -264,78 +247,12 @@ fun RetroVinylTurntableScreen(
         contentAlignment = Alignment.Center,
     ) {
         val screenDiameter = minOf(maxWidth, maxHeight)
-        val vinylDiameter = screenDiameter * 0.805f
-        val coverDiameter = vinylDiameter * 0.46f
+        // Full-bleed oversized vinyl platter leaving a sleek, uniform 5% pure-OLED-black bezel gap
+        // around the circular display edge that is broken ONLY by the tonearm at top-right.
+        val vinylDiameter = screenDiameter * 0.90f
+        val coverDiameter = vinylDiameter * 0.455f
 
-        // 1. Two-segment outer progress bar (draw-phase progress read -> zero recomposition!)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val bandThickness = 12.5.dp.toPx()
-            val outerMargin = 3.5.dp.toPx()
-            val inset = outerMargin + bandThickness / 2f
-            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-            val topLeft = Offset(inset, inset)
-
-            val rightStart = -68f
-            val rightEnd = (90f - bottomGapHalfDeg).coerceAtLeast(rightStart + 14f)
-            val rightSweep = rightEnd - rightStart
-
-            val leftStart = (90f + bottomGapHalfDeg).coerceAtMost(234f)
-            val leftEnd = 248f
-            val leftSweep = leftEnd - leftStart
-
-            val trackColor = dynamicAccents.progressTrackColor
-            val fillColor = if (isScrubbing) primaryColor else dynamicAccents.progressFillColor
-
-            drawArc(
-                color = trackColor,
-                startAngle = rightStart,
-                sweepAngle = rightSweep,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = bandThickness, cap = StrokeCap.Round),
-            )
-            drawArc(
-                color = trackColor,
-                startAngle = leftStart,
-                sweepAngle = leftSweep,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = bandThickness, cap = StrokeCap.Round),
-            )
-
-            val clamped = progressProvider().coerceIn(0f, 1f)
-            if (clamped > 0.002f) {
-                val rightFraction = (clamped / 0.5f).coerceIn(0f, 1f)
-                drawArc(
-                    color = fillColor,
-                    startAngle = rightStart,
-                    sweepAngle = rightSweep * rightFraction,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = bandThickness, cap = StrokeCap.Round),
-                )
-
-                if (clamped > 0.5f) {
-                    val leftFraction = ((clamped - 0.5f) / 0.5f).coerceIn(0f, 1f)
-                    if (leftFraction > 0.004f) {
-                        drawArc(
-                            color = fillColor,
-                            startAngle = leftStart,
-                            sweepAngle = leftSweep * leftFraction,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(width = bandThickness, cap = StrokeCap.Round),
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Vinyl platter + Cover rotated together in a single GPU-cached graphicsLayer!
+        // 1. Oversized Vinyl platter + Cover rotated together in a single GPU-cached graphicsLayer!
         Box(
             modifier = Modifier.size(vinylDiameter),
             contentAlignment = Alignment.Center,
@@ -395,7 +312,13 @@ fun RetroVinylTurntableScreen(
             StationaryVinylSheen(modifier = Modifier.fillMaxSize())
         }
 
-        // 3. Full-screen Progress Tonearm (draw-phase reads -> zero recomposition!)
+        // 2. Smooth smoked-glass top vignette where the curved TimeText dips slightly into the vinyl
+        TopClockIntegrationOverlay(
+            accentColor = dynamicAccents.clockColor,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // 3. Full-screen Progress Tonearm sweeping in across the black bezel gap (zero recomposition!)
         FullScreenProgressTonearmOverlay(
             engagementProvider = { tonearmEngagementState.value },
             progressProvider = progressProvider,
@@ -418,67 +341,59 @@ fun RetroVinylTurntableScreen(
                 accentColor = primaryColor,
             )
         }
+    }
+}
 
-        // 5. Curved standard Sans-Serif "Title · Artist" nestled tightly in the bottom gap
-        CurvedLayout(
-            anchor = 90f,
-            angularDirection = CurvedDirection.Angular.CounterClockwise,
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("vinyl_curved_title"),
-        ) {
-            curvedRow(
-                modifier = CurvedModifier.padding(
-                    outer = 4.5.dp,
-                    inner = 0.dp,
-                    before = 0.dp,
-                    after = 0.dp,
+/**
+ * Feathered smoked-glass crescent right behind the curved Wear OS clock so the time can
+ * dip softly into the top edge of the full-bleed spinning vinyl platter without clashing
+ * against the passing grooves or rim highlights.
+ */
+@Composable
+private fun TopClockIntegrationOverlay(
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.minDimension
+        val center = Offset(size.width / 2f, size.height / 2f)
+
+        // Wide, ultra-smooth smoked-glass radial feathering right behind the curved clock so the
+        // spinning vinyl grooves glide seamlessly underneath the time without any harsh cutout edge
+        val haloCenter = Offset(center.x, w * 0.028f)
+        val haloRadius = w * 0.26f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.00f to Color(0xF5000000),
+                    0.36f to Color(0xCC000000),
+                    0.62f to Color(0x66000000),
+                    0.82f to Color(0x22000000),
+                    1.00f to Color.Transparent,
                 ),
-            ) {
-                if (playback.hasActiveTrack) {
-                    curvedText(
-                        text = titlePart,
-                        style = CurvedTextStyle(
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = dynamicAccents.titleColor,
-                        ),
-                    )
-                    if (artistPart.isNotBlank()) {
-                        curvedText(
-                            text = "·",
-                            modifier = CurvedModifier.padding(angular = 3.5.dp),
-                            style = CurvedTextStyle(
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryColor,
-                            ),
-                        )
-                        curvedText(
-                            text = artistPart,
-                            style = CurvedTextStyle(
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = dynamicAccents.artistColor,
-                            ),
-                        )
-                    }
-                } else {
-                    curvedText(
-                        text = nothingPlayingLabel,
-                        style = CurvedTextStyle(
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = onSurfaceVariant.copy(alpha = 0.72f),
-                        ),
-                    )
-                }
-            }
-        }
+                center = haloCenter,
+                radius = haloRadius,
+            ),
+            radius = haloRadius,
+            center = haloCenter,
+        )
+
+        // Ultra-subtle ambient glow mist tinted to match the cover right beneath the digits
+        val glowCenter = Offset(center.x, w * 0.08f)
+        val glowRadius = w * 0.16f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.00f to accentColor.copy(alpha = 0.10f),
+                    0.55f to accentColor.copy(alpha = 0.04f),
+                    1.00f to Color.Transparent,
+                ),
+                center = glowCenter,
+                radius = glowRadius,
+            ),
+            radius = glowRadius,
+            center = glowCenter,
+        )
     }
 }
 
@@ -779,12 +694,17 @@ private fun FullScreenProgressTonearmOverlay(
         val engagement = engagementProvider()
         val clampedProgress = progressProvider().coerceIn(0f, 1f)
 
-        val pivot = Offset(center.x + w * 0.46f, center.y - w * 0.43f)
-        val mainArmLen = w * 0.365f
+        // Recalibrated for the full-bleed 0.90× vinyl platter:
+        // Pivot stays cleanly outside the circular bezel at top-right; tonearm shaft & headshell
+        // remain fully visible as they sweep across the sleek 5% black bezel gap, parking right
+        // beside the vinyl rim when paused and tracking 0% outer groove -> 100% inner lead-out
+        // groove without ever touching the center album cover.
+        val pivot = Offset(center.x + w * 0.455f, center.y - w * 0.445f)
+        val mainArmLen = w * 0.380f
         val headLen = w * 0.105f
 
-        val parkedAngle = 86f
-        val playingAngle = 99.5f + (clampedProgress * 20.5f)
+        val parkedAngle = 87.5f
+        val playingAngle = 94.5f + (clampedProgress * 22.0f)
         val angleDeg = parkedAngle + (playingAngle - parkedAngle) * engagement
 
         val rad = angleDeg * PI / 180.0
@@ -792,7 +712,7 @@ private fun FullScreenProgressTonearmOverlay(
             x = pivot.x + (cos(rad) * mainArmLen).toFloat(),
             y = pivot.y + (sin(rad) * mainArmLen).toFloat(),
         )
-        val headAngleRad = (angleDeg + 14f) * PI / 180.0
+        val headAngleRad = (angleDeg + 13.5f) * PI / 180.0
         val tip = Offset(
             x = elbow.x + (cos(headAngleRad) * headLen).toFloat(),
             y = elbow.y + (sin(headAngleRad) * headLen).toFloat(),

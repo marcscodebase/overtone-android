@@ -94,20 +94,9 @@ fun AmbientVinylScreen(
         contentAlignment = Alignment.Center,
     ) {
         val screenDiameter = minOf(maxWidth, maxHeight)
-        val vinylDiameter = screenDiameter * 0.78f
-        val coverDiameter = vinylDiameter * 0.44f
-
-        // Dimmed static clock at top tinted to match the album cover
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(0.75f)
-                .offset { burnInOffset },
-        ) {
-            TimeText { time ->
-                timeTextCurvedText(time = time, style = ambientClockStyle)
-            }
-        }
+        // Match the active full-bleed vinyl platter diameter & cover size for a seamless transition
+        val vinylDiameter = screenDiameter * 0.90f
+        val coverDiameter = vinylDiameter * 0.455f
 
         // Static, ultra-low-pixel dimmed vinyl outline & subtle grooves
         Box(
@@ -206,21 +195,21 @@ fun AmbientVinylScreen(
         ) {
             val w = size.minDimension
             val center = Offset(size.width / 2f, size.height / 2f)
-            val pivot = Offset(center.x + w * 0.46f, center.y - w * 0.43f)
-            val mainArmLen = w * 0.365f
+            val pivot = Offset(center.x + w * 0.455f, center.y - w * 0.445f)
+            val mainArmLen = w * 0.380f
             val headLen = w * 0.105f
 
             val angleDeg = if (playback.isPlaying && playback.hasActiveTrack) {
-                99.5f + (progress.coerceIn(0f, 1f) * 20.5f)
+                94.5f + (progress.coerceIn(0f, 1f) * 22.0f)
             } else {
-                86f
+                87.5f
             }
             val rad = angleDeg * PI / 180.0
             val elbow = Offset(
                 x = pivot.x + (cos(rad) * mainArmLen).toFloat(),
                 y = pivot.y + (sin(rad) * mainArmLen).toFloat(),
             )
-            val headRad = (angleDeg + 14f) * PI / 180.0
+            val headRad = (angleDeg + 13.5f) * PI / 180.0
             val tip = Offset(
                 x = elbow.x + (cos(headRad) * headLen).toFloat(),
                 y = elbow.y + (sin(headRad) * headLen).toFloat(),
@@ -247,33 +236,28 @@ fun AmbientVinylScreen(
             )
         }
 
-        // Dimmed static song title at bottom
-        if (titlePart.isNotBlank()) {
-            CurvedLayout(
-                anchor = 90f,
-                angularDirection = CurvedDirection.Angular.CounterClockwise,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .offset { burnInOffset },
-            ) {
-                curvedRow(
-                    modifier = CurvedModifier.padding(
-                        outer = 5.dp,
-                        inner = 0.dp,
-                        before = 0.dp,
-                        after = 0.dp,
-                    ),
-                ) {
-                    curvedText(
-                        text = titlePart,
-                        style = CurvedTextStyle(
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = accents.ambientClockColor.copy(alpha = 0.78f),
-                        ),
-                    )
-                }
+        // Tight pure-black clock cutout behind the dimmed ambient TimeText + TimeText on top
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset { burnInOffset },
+        ) {
+            val w = size.minDimension
+            val haloCenter = Offset(size.width / 2f, w * 0.025f)
+            drawCircle(
+                color = OvertoneOledBlack,
+                radius = w * 0.135f,
+                center = haloCenter,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(0.75f)
+                .offset { burnInOffset },
+        ) {
+            TimeText { time ->
+                timeTextCurvedText(time = time, style = ambientClockStyle)
             }
         }
     }
