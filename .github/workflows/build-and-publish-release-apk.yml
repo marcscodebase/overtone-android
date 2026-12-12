@@ -56,10 +56,14 @@ jobs:
           EXPECTED_VERSION="${TAG#v}"
           GRADLE_VERSION="$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
           GRADLE_CODE="$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*([0-9]+).*/\1/')"
+          WEAR_VERSION="$(grep -E '^\s*versionName\s*=' wear/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          WEAR_CODE="$(grep -E '^\s*versionCode\s*=' wear/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*([0-9]+).*/\1/')"
 
-          echo "Tag:             ${TAG}"
-          echo "versionName:     ${GRADLE_VERSION}"
-          echo "versionCode:     ${GRADLE_CODE}"
+          echo "Tag:              ${TAG}"
+          echo "app versionName:  ${GRADLE_VERSION}"
+          echo "app versionCode:  ${GRADLE_CODE}"
+          echo "wear versionName: ${WEAR_VERSION}"
+          echo "wear versionCode: ${WEAR_CODE}"
 
           if [[ "${GRADLE_VERSION}" != "${EXPECTED_VERSION}" ]]; then
             echo "::error::app/build.gradle.kts versionName ('${GRADLE_VERSION}') must match tag '${TAG}' (expected '${EXPECTED_VERSION}')."
@@ -67,6 +71,14 @@ jobs:
           fi
           if [[ -z "${GRADLE_CODE}" || "${GRADLE_CODE}" -lt 1 ]]; then
             echo "::error::app/build.gradle.kts must define a positive integer versionCode."
+            exit 1
+          fi
+          if [[ "${WEAR_VERSION}" != "${EXPECTED_VERSION}" ]]; then
+            echo "::error::wear/build.gradle.kts versionName ('${WEAR_VERSION}') must match tag '${TAG}' (expected '${EXPECTED_VERSION}')."
+            exit 1
+          fi
+          if [[ -z "${WEAR_CODE}" || "${WEAR_CODE}" -lt 1 ]]; then
+            echo "::error::wear/build.gradle.kts must define a positive integer versionCode."
             exit 1
           fi
 
@@ -154,33 +166,59 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Android unit tests & assemble release APK
-        run: ./gradlew testDebugUnitTest assembleRelease --no-daemon
+      - name: Run unit tests & assemble release APKs (FOSS, GMS, Wear OS)
+        run: |
+          ./gradlew \
+            :wear-protocol:test \
+            :app:testFossDebugUnitTest \
+            :app:testGmsDebugUnitTest \
+            :wear:testDebugUnitTest \
+            :app:assembleFossRelease \
+            :app:assembleGmsRelease \
+            :wear:assembleRelease \
+            --no-daemon
 
-      - name: Prepare release APK, SHA-256 checksum & notes
+      - name: Prepare release APKs, SHA-256 checksums & notes
         shell: bash
         run: |
           TAG="${{ steps.tag.outputs.value }}"
-          APK_SRC="app/build/outputs/apk/release/app-release.apk"
-          if [[ ! -f "${APK_SRC}" ]]; then
-            echo "::error::Expected signed release APK at ${APK_SRC}"
-            exit 1
-          fi
+          FOSS_SRC="app/build/outputs/apk/foss/release/app-foss-release.apk"
+          GMS_SRC="app/build/outputs/apk/gms/release/app-gms-release.apk"
+          WEAR_SRC="wear/build/outputs/apk/release/wear-release.apk"
+
+          for APK_PATH in "${FOSS_SRC}" "${GMS_SRC}" "${WEAR_SRC}"; do
+            if [[ ! -f "${APK_PATH}" ]]; then
+              echo "::error::Expected signed release APK at ${APK_PATH}"
+              exit 1
+            fi
+          done
+
           mkdir -p dist
-          cp "${APK_SRC}" "dist/Overtone-${TAG}.apk"
-          (cd dist && sha256sum "Overtone-${TAG}.apk" > "Overtone-${TAG}.apk.sha256")
+          cp "${FOSS_SRC}" "dist/Overtone-${TAG}.apk"
+          cp "${GMS_SRC}" "dist/Overtone-${TAG}-gms.apk"
+          cp "${WEAR_SRC}" "dist/Overtone-Wear-${TAG}.apk"
+
+          (
+            cd dist
+            sha256sum "Overtone-${TAG}.apk" > "Overtone-${TAG}.apk.sha256"
+            sha256sum "Overtone-${TAG}-gms.apk" > "Overtone-${TAG}-gms.apk.sha256"
+            sha256sum "Overtone-Wear-${TAG}.apk" > "Overtone-Wear-${TAG}.apk.sha256"
+          )
           ls -lh dist/
 
-          if [[ "${{ steps.signing.outputs.ephemeral }}" == "true" ]]; then
-            {
+          {
+            if [[ "${{ steps.signing.outputs.ephemeral }}" == "true" ]]; then
               echo "> [!WARNING]"
               echo "> This pre-release was signed with an ephemeral CI test key because production signing secrets are not yet configured."
               echo ""
-              cat release-notes.md
-            } > release-notes-final.md
-          else
-            cp release-notes.md release-notes-final.md
-          fi
+            fi
+            cat release-notes.md
+            echo ""
+            echo "### Release APKs"
+            echo "- \`Overtone-${TAG}.apk\` — Android Phone (100% FOSS / F-Droid, no Google Play Services)"
+            echo "- \`Overtone-${TAG}-gms.apk\` — Android Phone with Wear OS Companion Bridge (Obtainium regex: \`Overtone-v.*-gms\\.apk$\`)"
+            echo "- \`Overtone-Wear-${TAG}.apk\` — Wear OS Smartwatch Companion App (install alongside the \`-gms\` phone APK)"
+          } > release-notes-final.md
 
       - name: Publish GitHub Release
         env:
@@ -191,13 +229,20 @@ jobs:
           if [[ "${{ steps.tag.outputs.prerelease }}" == "true" ]]; then
             EXTRA_FLAGS+=(--prerelease)
           fi
+          ASSETS=(
+            "dist/Overtone-${TAG}.apk"
+            "dist/Overtone-${TAG}.apk.sha256"
+            "dist/Overtone-${TAG}-gms.apk"
+            "dist/Overtone-${TAG}-gms.apk.sha256"
+            "dist/Overtone-Wear-${TAG}.apk"
+            "dist/Overtone-Wear-${TAG}.apk.sha256"
+          )
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release edit "${TAG}" --title "Overtone ${TAG}" --notes-file release-notes-final.md "${EXTRA_FLAGS[@]}"
-            gh release upload "${TAG}" "dist/Overtone-${TAG}.apk" "dist/Overtone-${TAG}.apk.sha256" --clobber
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
           else
             gh release create "${TAG}" \
-              "dist/Overtone-${TAG}.apk" \
-              "dist/Overtone-${TAG}.apk.sha256" \
+              "${ASSETS[@]}" \
               --title "Overtone ${TAG}" \
               --notes-file release-notes-final.md \
               "${EXTRA_FLAGS[@]}"
