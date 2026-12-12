@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -14,6 +15,7 @@ import com.musicplayer.core.common.AppDispatcher
 import com.musicplayer.core.common.ApplicationScope
 import com.musicplayer.core.common.Dispatcher
 import com.musicplayer.core.datastore.UserPreferencesDataStore
+import com.musicplayer.core.model.AudioOutputType
 import com.musicplayer.core.model.StreamQualitySelection
 import com.musicplayer.core.model.Track
 import com.musicplayer.core.network.NetworkMonitor
@@ -21,6 +23,7 @@ import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
 import com.musicplayer.data.repository.LibraryRepository
 import com.musicplayer.data.repository.SyncRepository
 import com.musicplayer.player.engine.AudioOutputMonitor
+import com.musicplayer.player.engine.PlaybackAutoResumePolicy
 import com.musicplayer.player.engine.ResolvedAudioSource
 import com.musicplayer.player.engine.StreamUrlResolver
 import com.musicplayer.player.queue.QueueOrderHelper
@@ -130,8 +133,10 @@ class MediaControllerPlaybackController @Inject constructor(
     private var unshuffledContextTrackIds: List<String> = emptyList()
     private var pendingAutoResumeAfterRouteDrop: Boolean = false
     private var routeDropTimestampMs: Long = 0L
+    private var routeDropOutputType: AudioOutputType? = null
     private var lastKnownRemotePositionMs: Long = 0L
     private var lastPlayWhenReadyForRemote: Boolean = false
+    private var lastNoisyPauseElapsedMs: Long = 0L
 
     private val resolvedSourcesByTrackId = mutableMapOf<String, ResolvedAudioSource>()
 
@@ -164,19 +169,46 @@ class MediaControllerPlaybackController @Inject constructor(
                     )
                 }
         }
+        // Immediately cancel any pending route-drop auto-resume and guard against race-induced
+        // restarts whenever an external audio output (e.g. car Bluetooth) disconnects to speaker.
+        appScope.launch(mainDispatcher) {
+            audioOutputMonitor.externalDisconnectToSpeakerEvents.collect {
+                pendingAutoResumeAfterRouteDrop = false
+                routeDropOutputType = null
+                lastPlayWhenReadyForRemote = false
+                lastNoisyPauseElapsedMs = SystemClock.elapsedRealtime()
+                controller?.takeIf { it.isConnected && (it.playWhenReady || it.isPlaying) }?.pause()
+            }
+        }
         // Whenever the active network (Wi-Fi <-> Mobile Data) or audio output device changes,
         // wait for WireGuard routing to settle and automatically re-sync the stream in Auto mode.
         appScope.launch {
+            var previousOutputType: AudioOutputType? = null
+            var isInitialEmission = true
             combine(
                 networkMonitor.networkState,
                 audioOutputMonitor.outputState,
             ) { net, output ->
-                Triple(net.isConnected, net.isMetered, output.activeDevice.preferenceKey)
+                Triple(net.isConnected, net.isMetered, output.activeDevice)
             }
-                .distinctUntilChanged()
-                .drop(1)
-                .collect { (isConnected, _, _) ->
+                .distinctUntilChanged { old, new ->
+                    old.first == new.first &&
+                        old.second == new.second &&
+                        old.third.preferenceKey == new.third.preferenceKey
+                }
+                .collect { (isConnected, _, activeDevice) ->
+                    val prevType = previousOutputType
+                    previousOutputType = activeDevice.type
+                    if (isInitialEmission) {
+                        isInitialEmission = false
+                        return@collect
+                    }
                     if (isConnected && sessionQualitySelection == StreamQualitySelection.AUTO) {
+                        if (PlaybackAutoResumePolicy.shouldDebounceOutputQualitySync(prevType, activeDevice.type)) {
+                            // Give ACTION_AUDIO_BECOMING_NOISY and two-step Bluetooth teardown
+                            // time to pause ExoPlayer before evaluating a speaker stream reload.
+                            delay(PlaybackAutoResumePolicy.SPEAKER_FALLBACK_SETTLE_MS)
+                        }
                         wireGuardTunnelManager.awaitRoutingSettled()
                         applyStreamQuality(
                             selection = StreamQualitySelection.AUTO,
@@ -198,6 +230,23 @@ class MediaControllerPlaybackController @Inject constructor(
     }
 
     private val playerListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            syncFromPlayer()
+            if (!playWhenReady) {
+                lastPlayWhenReadyForRemote = false
+                pendingAutoResumeAfterRouteDrop = false
+                routeDropOutputType = null
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
+                    lastNoisyPauseElapsedMs = SystemClock.elapsedRealtime()
+                }
+            } else {
+                lastNoisyPauseElapsedMs = 0L
+                if (!_playbackState.value.isLocalPlayback) {
+                    lastPlayWhenReadyForRemote = true
+                }
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             syncFromPlayer()
             val state = _playbackState.value
@@ -255,9 +304,14 @@ class MediaControllerPlaybackController @Inject constructor(
         override fun onPlayerError(error: PlaybackException) {
             val state = _playbackState.value
             val player = controller
-            val wasTryingToPlayRemote = !state.isLocalPlayback &&
+            val recentlyNoisyPaused = PlaybackAutoResumePolicy.isWithinNoisyPauseGuard(
+                lastNoisyPauseElapsedMs = lastNoisyPauseElapsedMs,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+            )
+            val wasTryingToPlayRemote = !recentlyNoisyPaused &&
+                !state.isLocalPlayback &&
                 state.currentTrack != null &&
-                (player?.playWhenReady == true || state.isPlaying || state.isBuffering || lastPlayWhenReadyForRemote)
+                (player?.playWhenReady == true || state.isPlaying || lastPlayWhenReadyForRemote)
             if (wasTryingToPlayRemote) {
                 val bestPos = maxOf(
                     player?.currentPosition?.coerceAtLeast(0L) ?: 0L,
@@ -267,6 +321,7 @@ class MediaControllerPlaybackController @Inject constructor(
                 lastKnownRemotePositionMs = bestPos
                 pendingAutoResumeAfterRouteDrop = true
                 routeDropTimestampMs = System.currentTimeMillis()
+                routeDropOutputType = audioOutputMonitor.outputState.value.activeDevice.type
             }
             _playbackState.update {
                 it.copy(
@@ -364,6 +419,7 @@ class MediaControllerPlaybackController @Inject constructor(
             }
 
             needsPrepareOnPlay = false
+            lastNoisyPauseElapsedMs = 0L
             unshuffledContextTrackIds = tracks.map { it.id }
             isShuffleActive = shuffle
             resolvedSourcesByTrackId.clear()
@@ -455,6 +511,7 @@ class MediaControllerPlaybackController @Inject constructor(
             }
 
             needsPrepareOnPlay = false
+            lastNoisyPauseElapsedMs = 0L
             isShuffleActive = true
             unshuffledContextTrackIds = resolvedTracks.map { it.id }
             rollingShuffleState = RollingShuffleState(
@@ -632,6 +689,7 @@ class MediaControllerPlaybackController @Inject constructor(
                 queueSize = latest.queue.size,
             )
             _playbackState.update { it.copy(manualQueueCount = updatedManual) }
+            lastNoisyPauseElapsedMs = 0L
             mediaController.seekTo(index, 0L)
             mediaController.play()
             syncFromPlayer()
@@ -793,15 +851,20 @@ class MediaControllerPlaybackController @Inject constructor(
             val mediaController = ensureConnected() ?: return@launch
             if (needsPrepareOnPlay && _playbackState.value.queue.isNotEmpty()) {
                 pendingAutoResumeAfterRouteDrop = false
+                routeDropOutputType = null
+                lastNoisyPauseElapsedMs = 0L
                 hydrateControllerFromState(mediaController, autoPlay = true)
                 return@launch
             }
             if (mediaController.isPlaying || mediaController.playWhenReady) {
                 pendingAutoResumeAfterRouteDrop = false
+                routeDropOutputType = null
                 lastPlayWhenReadyForRemote = false
                 mediaController.pause()
             } else {
                 pendingAutoResumeAfterRouteDrop = false
+                routeDropOutputType = null
+                lastNoisyPauseElapsedMs = 0L
                 if (mediaController.playbackState == Player.STATE_ENDED && mediaController.mediaItemCount > 0) {
                     mediaController.seekTo(0, 0L)
                 } else if (mediaController.playbackState == Player.STATE_IDLE && mediaController.mediaItemCount > 0) {
@@ -1057,17 +1120,27 @@ class MediaControllerPlaybackController @Inject constructor(
         }
 
         val mediaController = ensureConnected() ?: return@withContext
-        val recentErrorAutoResume = pendingAutoResumeAfterRouteDrop &&
-            (System.currentTimeMillis() - routeDropTimestampMs) <= AUTO_RESUME_WINDOW_MS
-        val isActivelyStreaming = mediaController.isPlaying ||
-            mediaController.playWhenReady ||
-            state.isBuffering
+        val isActivelyPlayingOrReady = mediaController.isPlaying || mediaController.playWhenReady
+        val shouldResume = PlaybackAutoResumePolicy.shouldAutoResumeAfterRouteRecovery(
+            isActivelyPlayingOrReady = isActivelyPlayingOrReady,
+            pendingAutoResumeAfterRouteDrop = pendingAutoResumeAfterRouteDrop,
+            routeDropTimestampMs = routeDropTimestampMs,
+            routeDropOutputType = routeDropOutputType,
+            currentOutputType = audioOutputMonitor.outputState.value.activeDevice.type,
+            lastNoisyPauseElapsedMs = lastNoisyPauseElapsedMs,
+            nowWallMs = System.currentTimeMillis(),
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            autoResumeWindowMs = AUTO_RESUME_WINDOW_MS,
+        )
 
-        if (!isActivelyStreaming && !recentErrorAutoResume) {
+        if (!shouldResume) {
+            pendingAutoResumeAfterRouteDrop = false
+            routeDropOutputType = null
             return@withContext
         }
 
         pendingAutoResumeAfterRouteDrop = false
+        routeDropOutputType = null
         applyStreamQuality(
             selection = sessionQualitySelection,
             showFeedback = false,
@@ -1153,7 +1226,13 @@ class MediaControllerPlaybackController @Inject constructor(
                 forceReload && lastKnownRemotePositionMs > 0L -> lastKnownRemotePositionMs
                 else -> state.positionMs.coerceAtLeast(0L)
             }
-            val wasPlaying = forceAutoPlay || mediaController.playWhenReady
+            val wasPlaying = PlaybackAutoResumePolicy.shouldAllowStreamReloadAutoPlay(
+                showFeedback = showFeedback,
+                forceAutoPlay = forceAutoPlay,
+                controllerPlayWhenReady = mediaController.playWhenReady,
+                lastNoisyPauseElapsedMs = lastNoisyPauseElapsedMs,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+            )
             val generation = beginNewQueueLoad()
 
             // Seamlessly swap media items while preserving exact playback position & play state
@@ -1203,8 +1282,10 @@ class MediaControllerPlaybackController @Inject constructor(
             beginNewQueueLoad()
             rollingShuffleState = null
             pendingAutoResumeAfterRouteDrop = false
+            routeDropOutputType = null
             lastPlayWhenReadyForRemote = false
             lastKnownRemotePositionMs = 0L
+            lastNoisyPauseElapsedMs = 0L
             reportStoppedForLastTrack()
             stopPositionTicker()
             needsPrepareOnPlay = false
