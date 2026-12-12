@@ -201,6 +201,7 @@ class MusicPlaybackService : MediaLibraryService() {
         )
 
         observeReplayGainAndBitPerfectUpdates()
+        observeExternalOutputDisconnects()
 
         val sessionActivityIntent = PendingIntent.getActivity(
             this,
@@ -352,6 +353,25 @@ class MusicPlaybackService : MediaLibraryService() {
             .setSessionCommand(COMMAND_TOGGLE_FAVORITE)
             .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
             .build()
+    }
+
+    /**
+     * Complements ExoPlayer's `ACTION_AUDIO_BECOMING_NOISY` handling with direct
+     * `AudioDeviceCallback` / `MediaRouter2` disconnect detection so playback pauses immediately
+     * when an external device (e.g. car Bluetooth, Android Auto, USB DAC, headphones) disconnects
+     * and falls back to the built-in phone speaker — even on Android/OEM Bluetooth stacks where
+     * `ACTION_AUDIO_BECOMING_NOISY` is delayed, missed, or arrives during transient focus loss.
+     */
+    private fun observeExternalOutputDisconnects() {
+        serviceScope.launch {
+            audioOutputMonitor.externalDisconnectToSpeakerEvents.collect {
+                pendingBitPerfectResume = false
+                val player = exoPlayer ?: return@collect
+                if (player.playWhenReady || player.isPlaying) {
+                    player.pause()
+                }
+            }
+        }
     }
 
     private fun observeReplayGainAndBitPerfectUpdates() {
