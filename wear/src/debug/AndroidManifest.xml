@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Allow cleartext localhost/10.0.2.2 connections in debug builds for mocked Jellyfin testing -->
+    <application android:usesCleartextTraffic="true" />
+
+</manifest>

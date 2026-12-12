@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Overtone</string>
+    <string name="vinyl_nothing_playing">Nichts aktiv</string>
+    <string name="vinyl_open_phone">Starte Musik oder swipe nach unten</string>
+    <string name="tab_home">Startseite</string>
+    <string name="tab_library">Library</string>
+    <string name="tab_catalog">Katalog</string>
+    <string name="section_recent_playlists">Zuletzt gehört</string>
+    <string name="section_collections">Sammlungen</string>
+    <string name="section_playlists">Playlists</string>
+    <string name="section_albums">Alben</string>
+    <string name="section_artists">Künstler</string>
+    <string name="section_songs">Titel</string>
+    <string name="section_jump_back_in">Jump Back In</string>
+    <string name="section_made_for_you">Für dich gemixt</string>
+    <string name="section_discover">Entdecken</string>
+    <string name="action_shuffle_library">Library shufflen</string>
+    <string name="action_shuffle_catalog">Katalog shufflen</string>
+    <string name="action_play">Abspielen</string>
+    <string name="action_shuffle">Shuffle</string>
+    <string name="action_save">Speichern</string>
+    <string name="picker_title">Speichern in</string>
+    <string name="picker_favorites">Favoriten</string>
+    <string name="status_searching_phone">Verbinde mit Handy…</string>
+    <string name="status_mock_server">Demo-Server verbunden</string>
+</resources>

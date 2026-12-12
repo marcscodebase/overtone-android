@@ -6,6 +6,7 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import com.musicplayer.wear.WearSyncController
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -17,6 +18,14 @@ class MusicPlayerApplication : Application(), Configuration.Provider, SingletonI
 
     @Inject
     lateinit var imageLoader: ImageLoader
+
+    @Inject
+    lateinit var wearSyncController: WearSyncController
+
+    override fun onCreate() {
+        super.onCreate()
+        wearSyncController.start()
+    }
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()

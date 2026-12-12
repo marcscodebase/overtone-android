@@ -29,3 +29,6 @@
 -keep class com.musicplayer.core.network.wireguard.NativeStartResult { *; }
 -keep class com.musicplayer.core.network.wireguard.NativeStatusResult { *; }
 -keep class com.musicplayer.core.network.wireguard.NativeDialTestResult { *; }
+
+# Keep shared Wear OS protocol serialization DTOs under R8
+-keep,includedescriptorclasses class io.saier.overtone.wear.protocol.** { *; }

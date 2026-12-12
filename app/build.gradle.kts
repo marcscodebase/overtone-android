@@ -49,6 +49,16 @@ android {
         includeInBundle = false
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("foss") {
+            dimension = "distribution"
+        }
+        create("gms") {
+            dimension = "distribution"
+        }
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
@@ -81,6 +91,14 @@ android {
                 "proguard-rules.pro"
             )
         }
+        create("releasePreview") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-r8preview"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {
@@ -105,6 +123,13 @@ room {
 }
 
 dependencies {
+    // Shared Wear OS Protocol (100% FOSS)
+    implementation(project(":wear-protocol"))
+
+    // Wear OS Companion Data Layer (GMS flavor only — keeps FOSS / F-Droid builds 100% GMS-free)
+    "gmsImplementation"(libs.play.services.wearable)
+    "gmsImplementation"(libs.kotlinx.coroutines.play.services)
+
     // AndroidX Core & Lifecycle
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

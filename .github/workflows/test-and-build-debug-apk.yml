@@ -49,5 +49,5 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Android unit tests & assemble debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      - name: Run Android & Wear OS unit tests + assemble debug APKs
+        run: ./gradlew :wear-protocol:test :app:testFossDebugUnitTest :app:testGmsDebugUnitTest :wear:testDebugUnitTest :app:assembleFossDebug :app:assembleGmsDebug :wear:assembleDebug --no-daemon
