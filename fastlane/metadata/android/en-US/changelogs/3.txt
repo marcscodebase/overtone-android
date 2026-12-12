@@ -1,0 +1,1 @@
+- sync: Improve Jellyfin sync reliability, notification artwork, and caching

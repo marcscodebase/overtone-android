@@ -1,7 +1,17 @@
 package com.musicplayer.feature.home
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,11 +61,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,12 +80,16 @@ import com.musicplayer.core.designsystem.component.AlbumCarouselCard
 import com.musicplayer.core.designsystem.component.ArtworkCard
 import com.musicplayer.core.designsystem.component.EmptyState
 import com.musicplayer.core.designsystem.component.ErrorState
+import com.musicplayer.core.designsystem.component.ExpressiveMotion
 import com.musicplayer.core.designsystem.component.LocalLeftHandedMode
 import com.musicplayer.core.designsystem.component.PlaylistCarouselCard
 import com.musicplayer.core.designsystem.component.SectionHeader
 import com.musicplayer.core.designsystem.component.TrackRow
+import com.musicplayer.core.designsystem.component.bouncyClickable
+import com.musicplayer.core.designsystem.component.pressScale
 import com.musicplayer.core.model.Album
 import com.musicplayer.core.model.Track
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -477,11 +495,15 @@ private fun QuickAccessTileCard(
         else -> tile.title
     }
 
+    val tileInteraction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = tileInteraction,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(12.dp),
-        modifier = modifier.height(56.dp),
+        modifier = modifier
+            .height(56.dp)
+            .pressScale(tileInteraction, pressedScale = 0.96f),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -553,9 +575,8 @@ private fun QuickAccessTileCard(
                 modifier = Modifier
                     .padding(end = 6.dp)
                     .size(30.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                    .clickable(onClick = onPlayClick),
+                    .bouncyClickable(pressedScale = 0.84f, shape = CircleShape, onClick = onPlayClick)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
@@ -591,7 +612,7 @@ private fun SmartMixCard(
     Column(
         modifier = modifier
             .width(156.dp)
-            .clickable(onClick = onClick),
+            .bouncyClickable(pressedScale = 0.96f, shape = MaterialTheme.shapes.medium, onClick = onClick),
     ) {
         Box(
             modifier = Modifier
@@ -623,9 +644,11 @@ private fun SmartMixCard(
                 }
             }
             // Instant 1-tap Play button
+            val playInteraction = remember { MutableInteractionSource() }
             FilledIconButton(
                 onClick = onPlayClick,
                 enabled = canPlay,
+                interactionSource = playInteraction,
                 shape = CircleShape,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -634,7 +657,8 @@ private fun SmartMixCard(
                 modifier = Modifier
                     .align(if (isLeftHanded) Alignment.BottomStart else Alignment.BottomEnd)
                     .padding(8.dp)
-                    .size(38.dp),
+                    .size(38.dp)
+                    .pressScale(playInteraction, pressedScale = 0.86f, enabled = canPlay),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
@@ -671,117 +695,155 @@ private fun AlbumSpotlightCard(
     onNextClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val album = spotlight.album
-    val reasonLabel = when (spotlight.reason) {
-        SpotlightReason.FROM_ARTIST_YOU_LOVE ->
-            stringResource(R.string.home_spotlight_reason_loved_artist)
-        SpotlightReason.HAVENT_PLAYED_IN_A_WHILE -> {
-            val rel = spotlight.daysSinceLastPlayed?.let(::formatRelativeDaysAgo)
-            if (rel != null) {
-                stringResource(R.string.home_spotlight_reason_rediscover_days, rel.removeSuffix(" ago"))
-            } else {
-                stringResource(R.string.home_spotlight_reason_rediscover)
-            }
-        }
-        SpotlightReason.UNPLAYED_IN_CATALOG ->
-            stringResource(R.string.home_spotlight_reason_unplayed)
-        SpotlightReason.RECENTLY_ADDED_UNPLAYED ->
-            stringResource(R.string.home_spotlight_reason_recent)
-    }
-    val metaLine = listOfNotNull(
-        album.artistName.takeIf { it.isNotBlank() },
-        album.year?.toString(),
-        album.trackCount.takeIf { it > 0 }?.let { if (it == 1) "1 song" else "$it songs" },
-    ).joinToString(" • ")
+    val cardInteraction = remember { MutableInteractionSource() }
+    val diceRotation = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
 
     Card(
         onClick = onOpenClick,
+        interactionSource = cardInteraction,
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.62f),
         ),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScale(cardInteraction, pressedScale = 0.975f),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ArtworkCard(
-                imageUrl = album.artworkUrl,
-                contentDescription = album.title,
-                shape = MaterialTheme.shapes.medium,
-                fallbackIcon = Icons.Rounded.Album,
-                fallbackIconSize = 36.dp,
-                modifier = Modifier.size(104.dp),
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = CircleShape,
-                ) {
-                    Text(
-                        text = reasonLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                    )
+        AnimatedContent(
+            targetState = spotlight,
+            contentKey = { it.album.id },
+            transitionSpec = {
+                (fadeIn(tween(240)) + slideInHorizontally(ExpressiveMotion.spatialSpring()) { it / 6 } + scaleIn(initialScale = 0.96f, animationSpec = ExpressiveMotion.spatialSpring())) togetherWith
+                    (fadeOut(tween(150)) + slideOutHorizontally(tween(160)) { -it / 6 } + scaleOut(targetScale = 0.96f))
+            },
+            label = "spotlight_card_content",
+        ) { displayed ->
+            val displayedAlbum = displayed.album
+            val displayedReason = when (displayed.reason) {
+                SpotlightReason.FROM_ARTIST_YOU_LOVE ->
+                    stringResource(R.string.home_spotlight_reason_loved_artist)
+                SpotlightReason.HAVENT_PLAYED_IN_A_WHILE -> {
+                    val rel = displayed.daysSinceLastPlayed?.let(::formatRelativeDaysAgo)
+                    if (rel != null) {
+                        stringResource(R.string.home_spotlight_reason_rediscover_days, rel.removeSuffix(" ago"))
+                    } else {
+                        stringResource(R.string.home_spotlight_reason_rediscover)
+                    }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = album.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                SpotlightReason.UNPLAYED_IN_CATALOG ->
+                    stringResource(R.string.home_spotlight_reason_unplayed)
+                SpotlightReason.RECENTLY_ADDED_UNPLAYED ->
+                    stringResource(R.string.home_spotlight_reason_recent)
+            }
+            val displayedMeta = listOfNotNull(
+                displayedAlbum.artistName.takeIf { it.isNotBlank() },
+                displayedAlbum.year?.toString(),
+                displayedAlbum.trackCount.takeIf { it > 0 }?.let { if (it == 1) "1 song" else "$it songs" },
+            ).joinToString(" • ")
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ArtworkCard(
+                    imageUrl = displayedAlbum.artworkUrl,
+                    contentDescription = displayedAlbum.title,
+                    shape = MaterialTheme.shapes.medium,
+                    fallbackIcon = Icons.Rounded.Album,
+                    fallbackIconSize = 36.dp,
+                    modifier = Modifier.size(104.dp),
                 )
-                if (metaLine.isNotEmpty()) {
-                    Text(
-                        text = metaLine,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        onClick = onPlayClick,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier.height(36.dp),
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = CircleShape,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = stringResource(R.string.action_play),
-                            style = MaterialTheme.typography.labelLarge,
+                            text = displayedReason,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         )
                     }
-                    if (showNextButton) {
-                        FilledTonalIconButton(
-                            onClick = onNextClick,
-                            shape = CircleShape,
-                            modifier = Modifier.size(36.dp),
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = displayedAlbum.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (displayedMeta.isNotEmpty()) {
+                        Text(
+                            text = displayedMeta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val playBtnInteraction = remember { MutableInteractionSource() }
+                        Button(
+                            onClick = onPlayClick,
+                            interactionSource = playBtnInteraction,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .pressScale(playBtnInteraction, pressedScale = 0.93f),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Casino,
-                                contentDescription = stringResource(R.string.home_spotlight_next_pick),
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.action_play),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        if (showNextButton) {
+                            val diceInteraction = remember { MutableInteractionSource() }
+                            FilledTonalIconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    scope.launch {
+                                        diceRotation.snapTo(0f)
+                                        diceRotation.animateTo(
+                                            targetValue = 360f,
+                                            animationSpec = ExpressiveMotion.playfulOvershoot(),
+                                        )
+                                    }
+                                    onNextClick()
+                                },
+                                interactionSource = diceInteraction,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .pressScale(diceInteraction, pressedScale = 0.85f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Casino,
+                                    contentDescription = stringResource(R.string.home_spotlight_next_pick),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer { rotationZ = diceRotation.value },
+                                )
+                            }
                         }
                     }
                 }

@@ -6,6 +6,20 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +56,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.musicplayer.core.designsystem.component.ExpressiveMotion
 import com.musicplayer.core.designsystem.component.LocalArtworkRetrySignal
+import com.musicplayer.core.designsystem.component.LocalIsPlaybackPlaying
 import com.musicplayer.core.designsystem.component.LocalLeftHandedMode
 import com.musicplayer.core.designsystem.component.LocalOnSaveTrack
 import com.musicplayer.core.designsystem.component.LocalSavedTrackIds
@@ -96,35 +113,59 @@ fun MusicPlayerApp(
 
     CompositionLocalProvider(LocalArtworkRetrySignal provides artworkRetrySignal) {
     Surface(modifier = Modifier.fillMaxSize()) {
-        when (sessionState) {
-            AppSessionState.Loading -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
+        AnimatedContent(
+            targetState = sessionState,
+            contentKey = { it::class },
+            transitionSpec = {
+                (fadeIn(tween(260, easing = ExpressiveMotion.EmphasizedDecelerate)) + scaleIn(initialScale = 0.97f, animationSpec = tween(260, easing = ExpressiveMotion.EmphasizedDecelerate))) togetherWith
+                    fadeOut(tween(180))
+            },
+            label = "app_session_state",
+        ) { state ->
+            when (state) {
+                AppSessionState.Loading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
                 }
-            }
 
-            AppSessionState.Unauthenticated -> {
-                var showPreAuthWireGuard by rememberSaveable { mutableStateOf(false) }
-                BackHandler(enabled = showPreAuthWireGuard) {
-                    showPreAuthWireGuard = false
+                AppSessionState.Unauthenticated -> {
+                    var showPreAuthWireGuard by rememberSaveable { mutableStateOf(false) }
+                    BackHandler(enabled = showPreAuthWireGuard) {
+                        showPreAuthWireGuard = false
+                    }
+                    AnimatedContent(
+                        targetState = showPreAuthWireGuard,
+                        transitionSpec = {
+                            if (targetState) {
+                                (slideInHorizontally(tween(280, easing = ExpressiveMotion.EmphasizedDecelerate)) { it / 6 } + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(220)) { -it / 8 } + fadeOut(tween(180)))
+                            } else {
+                                (slideInHorizontally(tween(280, easing = ExpressiveMotion.EmphasizedDecelerate)) { -it / 6 } + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(220)) { it / 8 } + fadeOut(tween(180)))
+                            }
+                        },
+                        label = "pre_auth_wireguard",
+                    ) { showWg ->
+                        if (showWg) {
+                            WireGuardRoute(
+                                onBackClick = { showPreAuthWireGuard = false },
+                            )
+                        } else {
+                            AuthRoute(
+                                onAuthComplete = {},
+                                onOpenWireGuardSetup = { showPreAuthWireGuard = true },
+                            )
+                        }
+                    }
                 }
-                if (showPreAuthWireGuard) {
-                    WireGuardRoute(
-                        onBackClick = { showPreAuthWireGuard = false },
-                    )
-                } else {
-                    AuthRoute(
-                        onAuthComplete = {},
-                        onOpenWireGuardSetup = { showPreAuthWireGuard = true },
-                    )
-                }
-            }
 
-            is AppSessionState.Authenticated -> {
-                AuthenticatedShell()
+                is AppSessionState.Authenticated -> {
+                    AuthenticatedShell()
+                }
             }
         }
     }
@@ -280,40 +321,108 @@ private fun AuthenticatedShell(
         currentDestination?.hasRoute(StorageManagerDestination::class) != true &&
         currentDestination?.hasRoute(WireGuardDestination::class) != true
 
+    // Preserve the last non-null playback snapshot via SideEffect (no state mutation in composition)
+    // so AnimatedVisibility's exit slide-down animates smoothly when playback stops.
+    val lastMiniPlayerState = remember { arrayOf(playbackState) }
+    val lastMiniPlayerSaved = remember { booleanArrayOf(isActiveTrackSaved) }
+    SideEffect {
+        if (activeTrack != null) {
+            lastMiniPlayerState[0] = playbackState
+            lastMiniPlayerSaved[0] = isActiveTrackSaved
+        }
+    }
+
     CompositionLocalProvider(
         LocalLeftHandedMode provides leftHandedMode,
         LocalSavedTrackIds provides trackIdsInPlaylists,
         LocalOnSaveTrack provides onSaveTrack,
+        LocalIsPlaybackPlaying provides playbackState.isPlaying,
     ) {
         Scaffold(
         modifier = Modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            if (showMiniPlayer) {
-                Box(
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .padding(bottom = 4.dp),
+            Box(modifier = Modifier.navigationBarsPadding()) {
+                AnimatedVisibility(
+                    visible = showMiniPlayer,
+                    enter = slideInVertically(
+                        animationSpec = ExpressiveMotion.spatialSpring(),
+                        initialOffsetY = { it },
+                    ) + expandVertically(
+                        animationSpec = ExpressiveMotion.spatialSpring(),
+                        expandFrom = Alignment.Bottom,
+                    ) + fadeIn(tween(220)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(220, easing = ExpressiveMotion.EmphasizedAccelerate),
+                        targetOffsetY = { it },
+                    ) + shrinkVertically(
+                        animationSpec = tween(220, easing = ExpressiveMotion.EmphasizedAccelerate),
+                        shrinkTowards = Alignment.Bottom,
+                    ) + fadeOut(tween(160)),
                 ) {
-                    MiniPlayer(
-                        state = playbackState,
-                        isTrackSaved = isActiveTrackSaved,
-                        onExpand = { showNowPlaying = true },
-                        onTogglePlayPause = playerViewModel::onTogglePlayPause,
-                        onSaveOrAddToPlaylist = onSaveCurrentTrack,
-                        onSkipNext = playerViewModel::onSkipNext,
-                        onSkipPrevious = playerViewModel::onSkipPrevious,
-                    )
+                    Box(modifier = Modifier.padding(bottom = 4.dp)) {
+                        MiniPlayer(
+                            state = if (activeTrack != null) playbackState else lastMiniPlayerState[0],
+                            isTrackSaved = if (activeTrack != null) isActiveTrackSaved else lastMiniPlayerSaved[0],
+                            onExpand = { showNowPlaying = true },
+                            onTogglePlayPause = playerViewModel::onTogglePlayPause,
+                            onSaveOrAddToPlaylist = onSaveCurrentTrack,
+                            onSkipNext = playerViewModel::onSkipNext,
+                            onSkipPrevious = playerViewModel::onSkipPrevious,
+                        )
+                    }
                 }
-            } else {
-                Box(modifier = Modifier.navigationBarsPadding())
             }
         },
     ) { innerPadding ->
         NavHost(
             navController = navController,
             startDestination = MainDestination,
+            enterTransition = {
+                slideInHorizontally(
+                    animationSpec = tween(300, easing = ExpressiveMotion.EmphasizedDecelerate),
+                    initialOffsetX = { (it * 0.08f).toInt() },
+                ) + fadeIn(
+                    animationSpec = tween(240, easing = ExpressiveMotion.EmphasizedDecelerate),
+                ) + scaleIn(
+                    initialScale = 0.97f,
+                    animationSpec = tween(300, easing = ExpressiveMotion.EmphasizedDecelerate),
+                )
+            },
+            exitTransition = {
+                slideOutHorizontally(
+                    animationSpec = tween(260, easing = ExpressiveMotion.EmphasizedAccelerate),
+                    targetOffsetX = { -(it * 0.05f).toInt() },
+                ) + fadeOut(
+                    animationSpec = tween(200),
+                ) + scaleOut(
+                    targetScale = 0.97f,
+                    animationSpec = tween(260),
+                )
+            },
+            popEnterTransition = {
+                slideInHorizontally(
+                    animationSpec = tween(280, easing = ExpressiveMotion.EmphasizedDecelerate),
+                    initialOffsetX = { -(it * 0.06f).toInt() },
+                ) + fadeIn(
+                    animationSpec = tween(220, easing = ExpressiveMotion.EmphasizedDecelerate),
+                ) + scaleIn(
+                    initialScale = 0.97f,
+                    animationSpec = tween(280, easing = ExpressiveMotion.EmphasizedDecelerate),
+                )
+            },
+            popExitTransition = {
+                slideOutHorizontally(
+                    animationSpec = tween(260, easing = ExpressiveMotion.EmphasizedAccelerate),
+                    targetOffsetX = { (it * 0.08f).toInt() },
+                ) + fadeOut(
+                    animationSpec = tween(180),
+                ) + scaleOut(
+                    targetScale = 0.96f,
+                    animationSpec = tween(240),
+                )
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = innerPadding.calculateBottomPadding()),

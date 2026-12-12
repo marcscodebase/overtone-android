@@ -1,106 +1,94 @@
 name: Build & Publish Release APK
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Existing SemVer tag to release (e.g. v0.1.0)"
+      release_type:
+        description: "Release channel"
         required: true
-        type: string
+        type: choice
+        default: "pre-release"
+        options:
+          - "pre-release"
+          - "release"
+      bump:
+        description: "Semantic version bump level"
+        required: true
+        type: choice
+        default: "PATCH"
+        options:
+          - "PATCH"
+          - "MINOR"
+          - "MAJOR"
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
-    name: Validate Tag, Build & Publish GitHub Release
+    name: Compute Version, Build & Publish GitHub Release
     runs-on: ubuntu-latest
     steps:
-      - name: Resolve & validate SemVer release tag
-        id: tag
+      - name: Validate release branch
         shell: bash
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            RELEASE_TAG="${{ inputs.tag }}"
-          else
-            RELEASE_TAG="${GITHUB_REF_NAME}"
-          fi
-          echo "value=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-
-          # Enforce strict Semantic Versioning: vMAJOR.MINOR.PATCH[-prerelease]
-          SEMVER_REGEX='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-          if [[ ! "${RELEASE_TAG}" =~ ${SEMVER_REGEX} ]]; then
-            echo "::error::Tag '${RELEASE_TAG}' violates Semantic Versioning (expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-prerelease)."
+          if [[ "${{ inputs.release_type }}" == "release" && "${{ github.ref_name }}" != "main" ]]; then
+            echo "::error::Stable releases must be triggered from the 'main' branch (current: '${{ github.ref_name }}')."
             exit 1
           fi
 
-          if [[ "${RELEASE_TAG}" == *-* ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Checkout repository (full history for changelog)
+      - name: Checkout repository (full history & tags)
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.tag.outputs.value }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
           fetch-depth: 0
+          fetch-tags: true
 
-      - name: Verify Gradle version & F-Droid changelog
+      - name: Test release helper scripts
+        run: python3 -m unittest discover -s .github/scripts -p "test_*.py" -v
+
+      - name: Compute next SemVer release version
+        id: version
         shell: bash
         run: |
-          TAG="${{ steps.tag.outputs.value }}"
-          EXPECTED_VERSION="${TAG#v}"
-          GRADLE_VERSION="$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
-          GRADLE_CODE="$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*([0-9]+).*/\1/')"
-          WEAR_VERSION="$(grep -E '^\s*versionName\s*=' wear/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
-          WEAR_CODE="$(grep -E '^\s*versionCode\s*=' wear/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*([0-9]+).*/\1/')"
+          RESULT_JSON="$(python3 .github/scripts/compute_next_version.py "${{ inputs.release_type }}" "${{ inputs.bump }}" --json)"
+          echo "Computed release metadata: ${RESULT_JSON}"
 
-          echo "Tag:              ${TAG}"
-          echo "app versionName:  ${GRADLE_VERSION}"
-          echo "app versionCode:  ${GRADLE_CODE}"
-          echo "wear versionName: ${WEAR_VERSION}"
-          echo "wear versionCode: ${WEAR_CODE}"
+          TAG="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["tag"])' "${RESULT_JSON}")"
+          VERSION="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["version"])' "${RESULT_JSON}")"
+          PRERELEASE="$(python3 -c 'import json, sys; print("true" if json.loads(sys.argv[1])["prerelease"] else "false")' "${RESULT_JSON}")"
 
-          if [[ "${GRADLE_VERSION}" != "${EXPECTED_VERSION}" ]]; then
-            echo "::error::app/build.gradle.kts versionName ('${GRADLE_VERSION}') must match tag '${TAG}' (expected '${EXPECTED_VERSION}')."
-            exit 1
-          fi
-          if [[ -z "${GRADLE_CODE}" || "${GRADLE_CODE}" -lt 1 ]]; then
-            echo "::error::app/build.gradle.kts must define a positive integer versionCode."
-            exit 1
-          fi
-          if [[ "${WEAR_VERSION}" != "${EXPECTED_VERSION}" ]]; then
-            echo "::error::wear/build.gradle.kts versionName ('${WEAR_VERSION}') must match tag '${TAG}' (expected '${EXPECTED_VERSION}')."
-            exit 1
-          fi
-          if [[ -z "${WEAR_CODE}" || "${WEAR_CODE}" -lt 1 ]]; then
-            echo "::error::wear/build.gradle.kts must define a positive integer versionCode."
-            exit 1
-          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
-          if [[ "${{ steps.tag.outputs.prerelease }}" == "false" ]]; then
-            CHANGELOG_FILE="fastlane/metadata/android/en-US/changelogs/${GRADLE_CODE}.txt"
-            if [[ ! -f "${CHANGELOG_FILE}" ]]; then
-              echo "::error::Missing F-Droid Fastlane changelog at ${CHANGELOG_FILE} for versionCode ${GRADLE_CODE}."
-              exit 1
-            fi
-            CHAR_COUNT="$(wc -m < "${CHANGELOG_FILE}" | tr -d ' ')"
-            if [[ "${CHAR_COUNT}" -gt 500 ]]; then
-              echo "::error::${CHANGELOG_FILE} exceeds F-Droid 500-character limit (${CHAR_COUNT} chars)."
-              exit 1
-            fi
-          fi
-
-      - name: Generate changelog from commits since previous release
+      - name: Bump Gradle version & prepare F-Droid Fastlane changelog
+        id: bump
+        shell: bash
         env:
-          GITHUB_REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          python3 .github/scripts/generate_changelog.py "${{ steps.tag.outputs.value }}" release-notes.md
-          cat release-notes.md
+          BUMP_JSON="$(python3 .github/scripts/bump_version.py \
+            --version "${VERSION}" \
+            --prerelease "${PRERELEASE}" \
+            --json)"
+          echo "Bumped Android metadata: ${BUMP_JSON}"
+
+          VERSION_CODE="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["version_code"])' "${BUMP_JSON}")"
+          FASTLANE_CHANGELOG="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["fastlane_changelog"])' "${BUMP_JSON}")"
+
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "fastlane_changelog=${FASTLANE_CHANGELOG}" >> "$GITHUB_OUTPUT"
+
+          if [[ -n "${FASTLANE_CHANGELOG}" ]]; then
+            echo "--- F-Droid Fastlane changelog (${FASTLANE_CHANGELOG}) ---"
+            cat "${FASTLANE_CHANGELOG}"
+          fi
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -144,7 +132,7 @@ jobs:
             echo "OVERTONE_KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
             echo "OVERTONE_KEY_PASSWORD=${KEY_PASS}" >> "$GITHUB_ENV"
             echo "ephemeral=false" >> "$GITHUB_OUTPUT"
-          elif [[ "${{ steps.tag.outputs.prerelease }}" == "true" ]]; then
+          elif [[ "${{ steps.version.outputs.prerelease }}" == "true" ]]; then
             echo "::warning::Release keystore secrets not set; generating ephemeral test signing key for pre-release."
             keytool -genkeypair -v \
               -keystore "${KEYSTORE_FILE}" \
@@ -178,10 +166,12 @@ jobs:
             :wear:assembleRelease \
             --no-daemon
 
-      - name: Prepare release APKs, SHA-256 checksums & notes
+      - name: Prepare release APKs & SHA-256 checksums
+        id: artifact
         shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          TAG="${{ steps.tag.outputs.value }}"
           FOSS_SRC="app/build/outputs/apk/foss/release/app-foss-release.apk"
           GMS_SRC="app/build/outputs/apk/gms/release/app-gms-release.apk"
           WEAR_SRC="wear/build/outputs/apk/release/wear-release.apk"
@@ -204,10 +194,35 @@ jobs:
             sha256sum "Overtone-${TAG}-gms.apk" > "Overtone-${TAG}-gms.apk.sha256"
             sha256sum "Overtone-Wear-${TAG}.apk" > "Overtone-Wear-${TAG}.apk.sha256"
           )
+          SHA256="$(awk '{print $1}' "dist/Overtone-${TAG}.apk.sha256")"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
           ls -lh dist/
 
+      - name: Commit version bump, tag release, generate changelog, and push
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          BRANCH: ${{ github.ref_name }}
+          FASTLANE_CHANGELOG: ${{ steps.bump.outputs.fastlane_changelog }}
+          EPHEMERAL_SIGNING: ${{ steps.signing.outputs.ephemeral }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add app/build.gradle.kts wear/build.gradle.kts
+          if [[ -n "${FASTLANE_CHANGELOG}" ]]; then
+            git add "${FASTLANE_CHANGELOG}"
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): bump version to ${TAG}"
+          fi
+          git tag -a "${TAG}" -m "Release ${TAG}"
+
+          python3 .github/scripts/generate_changelog.py "${TAG}" release-notes.md
+          cat release-notes.md
+
           {
-            if [[ "${{ steps.signing.outputs.ephemeral }}" == "true" ]]; then
+            if [[ "${EPHEMERAL_SIGNING}" == "true" ]]; then
               echo "> [!WARNING]"
               echo "> This pre-release was signed with an ephemeral CI test key because production signing secrets are not yet configured."
               echo ""
@@ -220,30 +235,55 @@ jobs:
             echo "- \`Overtone-Wear-${TAG}.apk\` — Wear OS Smartwatch Companion App (install alongside the \`-gms\` phone APK)"
           } > release-notes-final.md
 
+          git push origin "HEAD:${BRANCH}"
+          git push origin "${TAG}"
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          TAG="${{ steps.tag.outputs.value }}"
           EXTRA_FLAGS=()
-          if [[ "${{ steps.tag.outputs.prerelease }}" == "true" ]]; then
+          if [[ "${PRERELEASE}" == "true" ]]; then
             EXTRA_FLAGS+=(--prerelease)
-          fi
-          ASSETS=(
-            "dist/Overtone-${TAG}.apk"
-            "dist/Overtone-${TAG}.apk.sha256"
-            "dist/Overtone-${TAG}-gms.apk"
-            "dist/Overtone-${TAG}-gms.apk.sha256"
-            "dist/Overtone-Wear-${TAG}.apk"
-            "dist/Overtone-Wear-${TAG}.apk.sha256"
-          )
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release edit "${TAG}" --title "Overtone ${TAG}" --notes-file release-notes-final.md "${EXTRA_FLAGS[@]}"
-            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
           else
-            gh release create "${TAG}" \
-              "${ASSETS[@]}" \
-              --title "Overtone ${TAG}" \
-              --notes-file release-notes-final.md \
-              "${EXTRA_FLAGS[@]}"
+            EXTRA_FLAGS+=(--latest)
           fi
+
+          gh release create "${TAG}" \
+            "dist/Overtone-${TAG}.apk" \
+            "dist/Overtone-${TAG}.apk.sha256" \
+            "dist/Overtone-${TAG}-gms.apk" \
+            "dist/Overtone-${TAG}-gms.apk.sha256" \
+            "dist/Overtone-Wear-${TAG}.apk" \
+            "dist/Overtone-Wear-${TAG}.apk.sha256" \
+            --title "Overtone ${TAG}" \
+            --notes-file release-notes-final.md \
+            "${EXTRA_FLAGS[@]}"
+
+      - name: Write release summary
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.bump.outputs.version_code }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          FASTLANE_CHANGELOG: ${{ steps.bump.outputs.fastlane_changelog }}
+          SHA256: ${{ steps.artifact.outputs.sha256 }}
+        run: |
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            CHANNEL="Pre-release"
+          else
+            CHANNEL="Stable"
+          fi
+          {
+            echo "## Overtone ${TAG} (${CHANNEL})"
+            echo ""
+            echo "- **Tag:** \`${TAG}\`"
+            echo "- **Android Version:** \`${VERSION}\` (\`versionCode = ${VERSION_CODE}\`)"
+            if [[ -n "${FASTLANE_CHANGELOG}" ]]; then
+              echo "- **F-Droid Changelog:** \`${FASTLANE_CHANGELOG}\`"
+            fi
+            echo "- **APK SHA-256:** \`${SHA256}\`"
+            echo "- **GitHub Release:** https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -36,8 +36,8 @@ android {
         minSdk = 30
         targetSdk = 35
         // Separate Wear OS versionCode namespace so Phone + Wear APKs/AABs never collide in Play Store.
-        versionCode = 20002
-        versionName = "0.2.0"
+        versionCode = 20004
+        versionName = "0.3.0-beta.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

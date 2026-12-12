@@ -1,6 +1,13 @@
 package com.musicplayer.feature.library
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -67,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import com.musicplayer.R
 import com.musicplayer.core.designsystem.component.ArtworkCard
 import com.musicplayer.core.designsystem.component.EmptyState
+import com.musicplayer.core.designsystem.component.ExpressiveMotion
 import com.musicplayer.core.designsystem.component.FastScrollMath
 import com.musicplayer.core.designsystem.component.LazyColumnFastScroller
 import com.musicplayer.core.designsystem.component.LocalFastScrollerSafePadding
@@ -124,7 +132,13 @@ fun LibraryContent(
                         onClick = onClearFilter,
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier
+                            .animateItem(
+                                fadeInSpec = tween(180),
+                                fadeOutSpec = tween(140),
+                                placementSpec = ExpressiveMotion.spatialSpring(),
+                            )
+                            .size(32.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -151,6 +165,9 @@ fun LibraryContent(
                     selected = state.selectedFilter == filter,
                     onClick = { onFilterSelected(filter) },
                     label = { Text(stringResource(labelRes)) },
+                    modifier = Modifier.animateItem(
+                        placementSpec = ExpressiveMotion.spatialSpring(),
+                    ),
                     leadingIcon = if (filter == LibraryFilter.DOWNLOADED) {
                         {
                             Icon(
@@ -166,149 +183,177 @@ fun LibraryContent(
             }
         }
 
-        if (activeFolder != null) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 210.dp),
-            ) {
-                item(key = "folder_header_${activeFolder.name}") {
-                    PlaylistFolderHeaderRow(
-                        folder = activeFolder,
-                        onBack = onClosePlaylistFolder,
-                        onRename = { folderPendingRename = activeFolder.name },
-                        onUngroup = { onUngroupFolder(activeFolder.name) },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                }
-                items(
-                    items = activeFolder.playlists,
-                    key = { it.id },
-                    contentType = { "playlist" },
-                ) { playlist ->
-                    PlaylistLibraryRow(
-                        playlist = playlist,
-                        isPinned = false,
-                        showPinOption = false,
-                        onTogglePin = {},
-                        onClick = { onPlaylistClick(playlist.id) },
-                        onMoveToFolder = { playlistPendingFolderMove = playlist },
-                    )
-                }
-            }
-        } else {
-            LibrarySortBar(
-                selectedSort = state.selectedSort,
-                itemCount = state.items.size,
-                onSortSelected = onSortSelected,
-            )
-
-            if (state.items.isEmpty()) {
-                EmptyState(
-                    title = stringResource(R.string.library_curated_empty_title),
-                    subtitle = stringResource(R.string.library_curated_empty_subtitle),
-                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+        AnimatedContent(
+            targetState = activeFolder,
+            contentKey = { it?.name ?: Unit },
+            transitionSpec = {
+                val enteringFolder = targetState != null && initialState == null
+                val dir = if (enteringFolder) 1 else -1
+                (fadeIn(tween(220)) + slideInHorizontally(ExpressiveMotion.spatialSpring()) { dir * it / 5 }) togetherWith
+                    (fadeOut(tween(150)) + slideOutHorizontally(tween(160)) { -dir * it / 6 })
+            },
+            label = "library_folder_transition",
+            modifier = Modifier.weight(1f),
+        ) { currentFolder ->
+            if (currentFolder != null) {
+                LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                val libraryListState = rememberLazyListState()
-                LazyColumnFastScroller(
-                    listState = libraryListState,
-                    itemCount = state.items.size,
-                    bottomPadding = 216.dp,
-                    bubbleLabelForIndex = { idx ->
-                        val item = state.items.getOrNull(idx) ?: return@LazyColumnFastScroller null
-                        when {
-                            item.isPinned -> "★"
-                            state.selectedSort == LibrarySort.CREATOR ->
-                                FastScrollMath.sectionLetter(item.creator.ifBlank { item.title })
-                            else -> FastScrollMath.sectionLetter(item.title)
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = 210.dp),
                 ) {
-                    LazyColumn(
-                        state = libraryListState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 210.dp),
-                    ) {
-                        items(
-                            items = state.items,
-                            key = { it.pinKey },
-                            contentType = { item ->
-                                when (item) {
-                                    is LibraryListItem.BuiltInCollection -> "collection"
-                                    is LibraryListItem.PlaylistFolderItem -> "folder"
-                                    is LibraryListItem.PlaylistItem -> "playlist"
-                                    is LibraryListItem.AlbumItem -> "album"
-                                    is LibraryListItem.ArtistItem -> "artist"
+                    item(key = "folder_header_${currentFolder.name}") {
+                        PlaylistFolderHeaderRow(
+                            folder = currentFolder,
+                            onBack = onClosePlaylistFolder,
+                            onRename = { folderPendingRename = currentFolder.name },
+                            onUngroup = { onUngroupFolder(currentFolder.name) },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                    items(
+                        items = currentFolder.playlists,
+                        key = { it.id },
+                        contentType = { "playlist" },
+                    ) { playlist ->
+                        PlaylistLibraryRow(
+                            playlist = playlist,
+                            isPinned = false,
+                            showPinOption = false,
+                            onTogglePin = {},
+                            onClick = { onPlaylistClick(playlist.id) },
+                            onMoveToFolder = { playlistPendingFolderMove = playlist },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(180),
+                                fadeOutSpec = tween(140),
+                                placementSpec = ExpressiveMotion.spatialSpring(),
+                            ),
+                        )
+                    }
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    LibrarySortBar(
+                        selectedSort = state.selectedSort,
+                        itemCount = state.items.size,
+                        onSortSelected = onSortSelected,
+                    )
+
+                    if (state.items.isEmpty()) {
+                        EmptyState(
+                            title = stringResource(R.string.library_curated_empty_title),
+                            subtitle = stringResource(R.string.library_curated_empty_subtitle),
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        val libraryListState = rememberLazyListState()
+                        LazyColumnFastScroller(
+                            listState = libraryListState,
+                            itemCount = state.items.size,
+                            bottomPadding = 216.dp,
+                            bubbleLabelForIndex = { idx ->
+                                val item = state.items.getOrNull(idx) ?: return@LazyColumnFastScroller null
+                                when {
+                                    item.isPinned -> "★"
+                                    state.selectedSort == LibrarySort.CREATOR ->
+                                        FastScrollMath.sectionLetter(item.creator.ifBlank { item.title })
+                                    else -> FastScrollMath.sectionLetter(item.title)
                                 }
                             },
-                        ) { item ->
-                            when (item) {
-                                is LibraryListItem.BuiltInCollection -> {
-                                    BuiltInCollectionRow(
-                                        item = item,
-                                        onClick = { onOpenCollection(item.section) },
-                                        onTogglePin = { onTogglePin(item.pinKey) },
-                                    )
-                                }
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            LazyColumn(
+                                state = libraryListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 210.dp),
+                            ) {
+                                items(
+                                    items = state.items,
+                                    key = { it.pinKey },
+                                    contentType = { item ->
+                                        when (item) {
+                                            is LibraryListItem.BuiltInCollection -> "collection"
+                                            is LibraryListItem.PlaylistFolderItem -> "folder"
+                                            is LibraryListItem.PlaylistItem -> "playlist"
+                                            is LibraryListItem.AlbumItem -> "album"
+                                            is LibraryListItem.ArtistItem -> "artist"
+                                        }
+                                    },
+                                ) { item ->
+                                    Box(
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = tween(180),
+                                            fadeOutSpec = tween(140),
+                                            placementSpec = ExpressiveMotion.spatialSpring(),
+                                        ),
+                                    ) {
+                                        when (item) {
+                                            is LibraryListItem.BuiltInCollection -> {
+                                                BuiltInCollectionRow(
+                                                    item = item,
+                                                    onClick = { onOpenCollection(item.section) },
+                                                    onTogglePin = { onTogglePin(item.pinKey) },
+                                                )
+                                            }
 
-                                is LibraryListItem.PlaylistFolderItem -> {
-                                    PlaylistFolderRow(
-                                        folder = item.folder,
-                                        isPinned = item.isPinned,
-                                        onClick = { onOpenPlaylistFolder(item.folder.name) },
-                                        onTogglePin = { onTogglePin(item.pinKey) },
-                                        onRename = { folderPendingRename = item.folder.name },
-                                        onUngroup = { onUngroupFolder(item.folder.name) },
-                                    )
-                                }
+                                            is LibraryListItem.PlaylistFolderItem -> {
+                                                PlaylistFolderRow(
+                                                    folder = item.folder,
+                                                    isPinned = item.isPinned,
+                                                    onClick = { onOpenPlaylistFolder(item.folder.name) },
+                                                    onTogglePin = { onTogglePin(item.pinKey) },
+                                                    onRename = { folderPendingRename = item.folder.name },
+                                                    onUngroup = { onUngroupFolder(item.folder.name) },
+                                                )
+                                            }
 
-                                is LibraryListItem.PlaylistItem -> {
-                                    PlaylistLibraryRow(
-                                        playlist = item.playlist,
-                                        isPinned = item.isPinned,
-                                        showPinOption = true,
-                                        onTogglePin = { onTogglePin(item.pinKey) },
-                                        onClick = { onPlaylistClick(item.playlist.id) },
-                                        onMoveToFolder = { playlistPendingFolderMove = item.playlist },
-                                    )
-                                }
+                                            is LibraryListItem.PlaylistItem -> {
+                                                PlaylistLibraryRow(
+                                                    playlist = item.playlist,
+                                                    isPinned = item.isPinned,
+                                                    showPinOption = true,
+                                                    onTogglePin = { onTogglePin(item.pinKey) },
+                                                    onClick = { onPlaylistClick(item.playlist.id) },
+                                                    onMoveToFolder = { playlistPendingFolderMove = item.playlist },
+                                                )
+                                            }
 
-                                is LibraryListItem.AlbumItem -> {
-                                    val subtitle = listOfNotNull(
-                                        stringResource(R.string.library_type_album),
-                                        item.album.artistName.takeIf { it.isNotBlank() },
-                                    ).joinToString(" • ")
-                                    CuratedCollectionRow(
-                                        title = item.album.title,
-                                        subtitle = subtitle,
-                                        imageUrl = item.album.artworkUrl,
-                                        isCircular = false,
-                                        isPinned = item.isPinned,
-                                        hasDownloaded = item.hasDownloadedContent,
-                                        fallbackIcon = Icons.Rounded.Album,
-                                        onClick = { onAlbumClick(item.album.id) },
-                                        onTogglePin = { onTogglePin(item.pinKey) },
-                                    )
-                                }
+                                            is LibraryListItem.AlbumItem -> {
+                                                val subtitle = listOfNotNull(
+                                                    stringResource(R.string.library_type_album),
+                                                    item.album.artistName.takeIf { it.isNotBlank() },
+                                                ).joinToString(" • ")
+                                                CuratedCollectionRow(
+                                                    title = item.album.title,
+                                                    subtitle = subtitle,
+                                                    imageUrl = item.album.artworkUrl,
+                                                    isCircular = false,
+                                                    isPinned = item.isPinned,
+                                                    hasDownloaded = item.hasDownloadedContent,
+                                                    fallbackIcon = Icons.Rounded.Album,
+                                                    onClick = { onAlbumClick(item.album.id) },
+                                                    onTogglePin = { onTogglePin(item.pinKey) },
+                                                )
+                                            }
 
-                                is LibraryListItem.ArtistItem -> {
-                                    val subtitle = listOfNotNull(
-                                        stringResource(R.string.library_type_artist),
-                                        item.artist.albumCount.takeIf { it > 0 }?.let { "$it albums" },
-                                    ).joinToString(" • ")
-                                    CuratedCollectionRow(
-                                        title = item.artist.name,
-                                        subtitle = subtitle,
-                                        imageUrl = item.artist.artworkUrl,
-                                        isCircular = true,
-                                        isPinned = item.isPinned,
-                                        hasDownloaded = false,
-                                        fallbackIcon = Icons.Rounded.Person,
-                                        onClick = { onArtistClick(item.artist.id) },
-                                        onTogglePin = { onTogglePin(item.pinKey) },
-                                    )
+                                            is LibraryListItem.ArtistItem -> {
+                                                val subtitle = listOfNotNull(
+                                                    stringResource(R.string.library_type_artist),
+                                                    item.artist.albumCount.takeIf { it > 0 }?.let { "$it albums" },
+                                                ).joinToString(" • ")
+                                                CuratedCollectionRow(
+                                                    title = item.artist.name,
+                                                    subtitle = subtitle,
+                                                    imageUrl = item.artist.artworkUrl,
+                                                    isCircular = true,
+                                                    isPinned = item.isPinned,
+                                                    hasDownloaded = false,
+                                                    fallbackIcon = Icons.Rounded.Person,
+                                                    onClick = { onArtistClick(item.artist.id) },
+                                                    onTogglePin = { onTogglePin(item.pinKey) },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -876,13 +921,14 @@ private fun PlaylistLibraryRow(
     onTogglePin: () -> Unit,
     onClick: () -> Unit,
     onMoveToFolder: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
     val fastScrollPadding = LocalFastScrollerSafePadding.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .combinedClickable(
                 onClick = onClick,

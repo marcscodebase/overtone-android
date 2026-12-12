@@ -1,5 +1,12 @@
 package com.musicplayer.feature.catalog
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.musicplayer.R
 import com.musicplayer.core.designsystem.component.ArtworkCard
 import com.musicplayer.core.designsystem.component.EmptyState
+import com.musicplayer.core.designsystem.component.ExpressiveMotion
 import com.musicplayer.core.designsystem.component.FastScrollMath
 import com.musicplayer.core.designsystem.component.LazyColumnFastScroller
 import com.musicplayer.core.designsystem.component.TrackRow
@@ -119,154 +127,165 @@ fun CatalogContent(
             onSortSelected = onSortSelected,
         )
 
-        when (state.selectedTab) {
-            CatalogTab.ALBUMS -> {
-                if (state.albums.isEmpty()) {
-                    EmptyState(
-                        title = stringResource(R.string.library_empty_title),
-                        subtitle = stringResource(R.string.library_empty_subtitle),
-                        icon = Icons.Rounded.Album,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    val albumsListState = rememberLazyListState()
-                    LazyColumnFastScroller(
-                        listState = albumsListState,
-                        itemCount = state.albums.size,
-                        bottomPadding = 164.dp,
-                        bubbleLabelForIndex = { idx ->
-                            val album = state.albums.getOrNull(idx) ?: return@LazyColumnFastScroller null
-                            when (state.selectedSort) {
-                                CatalogSort.ALPHABETICAL -> FastScrollMath.sectionLetter(album.title)
-                                CatalogSort.CREATOR -> FastScrollMath.sectionLetter(album.artistName)
-                                CatalogSort.RECENTLY_ADDED -> album.year?.toString()
-                                    ?: FastScrollMath.sectionLetter(album.title)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        LazyColumn(
-                            state = albumsListState,
+        AnimatedContent(
+            targetState = state.selectedTab,
+            transitionSpec = {
+                val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                (fadeIn(tween(200)) + slideInHorizontally(ExpressiveMotion.spatialSpring()) { dir * it / 8 }) togetherWith
+                    (fadeOut(tween(140)) + slideOutHorizontally(tween(150)) { -dir * it / 8 })
+            },
+            label = "catalog_tab_content",
+            modifier = Modifier.weight(1f),
+        ) { currentTab ->
+            when (currentTab) {
+                CatalogTab.ALBUMS -> {
+                    if (state.albums.isEmpty()) {
+                        EmptyState(
+                            title = stringResource(R.string.library_empty_title),
+                            subtitle = stringResource(R.string.library_empty_subtitle),
+                            icon = Icons.Rounded.Album,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 160.dp),
+                        )
+                    } else {
+                        val albumsListState = rememberLazyListState()
+                        LazyColumnFastScroller(
+                            listState = albumsListState,
+                            itemCount = state.albums.size,
+                            bottomPadding = 164.dp,
+                            bubbleLabelForIndex = { idx ->
+                                val album = state.albums.getOrNull(idx) ?: return@LazyColumnFastScroller null
+                                when (state.selectedSort) {
+                                    CatalogSort.ALPHABETICAL -> FastScrollMath.sectionLetter(album.title)
+                                    CatalogSort.CREATOR -> FastScrollMath.sectionLetter(album.artistName)
+                                    CatalogSort.RECENTLY_ADDED -> album.year?.toString()
+                                        ?: FastScrollMath.sectionLetter(album.title)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(
-                                items = state.albums,
-                                key = { it.id },
-                                contentType = { "album" },
-                            ) { album ->
-                                val subtitle = listOfNotNull(
-                                    album.artistName,
-                                    album.year?.toString(),
-                                ).joinToString(" • ")
-                                CatalogCollectionRow(
-                                    title = album.title,
-                                    subtitle = subtitle,
-                                    imageUrl = album.artworkUrl,
-                                    isCircular = false,
-                                    onClick = { onAlbumClick(album.id) },
-                                )
+                            LazyColumn(
+                                state = albumsListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 160.dp),
+                            ) {
+                                items(
+                                    items = state.albums,
+                                    key = { it.id },
+                                    contentType = { "album" },
+                                ) { album ->
+                                    val subtitle = listOfNotNull(
+                                        album.artistName,
+                                        album.year?.toString(),
+                                    ).joinToString(" • ")
+                                    CatalogCollectionRow(
+                                        title = album.title,
+                                        subtitle = subtitle,
+                                        imageUrl = album.artworkUrl,
+                                        isCircular = false,
+                                        onClick = { onAlbumClick(album.id) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            CatalogTab.ARTISTS -> {
-                if (state.artists.isEmpty()) {
-                    EmptyState(
-                        title = stringResource(R.string.library_empty_title),
-                        subtitle = stringResource(R.string.library_empty_subtitle),
-                        icon = Icons.Rounded.Person,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    val artistsListState = rememberLazyListState()
-                    LazyColumnFastScroller(
-                        listState = artistsListState,
-                        itemCount = state.artists.size,
-                        bottomPadding = 164.dp,
-                        bubbleLabelForIndex = { idx ->
-                            val artist = state.artists.getOrNull(idx) ?: return@LazyColumnFastScroller null
-                            when (state.selectedSort) {
-                                CatalogSort.RECENTLY_ADDED -> "${artist.albumCount}"
-                                CatalogSort.ALPHABETICAL,
-                                CatalogSort.CREATOR,
-                                -> FastScrollMath.sectionLetter(artist.name)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        LazyColumn(
-                            state = artistsListState,
+                CatalogTab.ARTISTS -> {
+                    if (state.artists.isEmpty()) {
+                        EmptyState(
+                            title = stringResource(R.string.library_empty_title),
+                            subtitle = stringResource(R.string.library_empty_subtitle),
+                            icon = Icons.Rounded.Person,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 160.dp),
+                        )
+                    } else {
+                        val artistsListState = rememberLazyListState()
+                        LazyColumnFastScroller(
+                            listState = artistsListState,
+                            itemCount = state.artists.size,
+                            bottomPadding = 164.dp,
+                            bubbleLabelForIndex = { idx ->
+                                val artist = state.artists.getOrNull(idx) ?: return@LazyColumnFastScroller null
+                                when (state.selectedSort) {
+                                    CatalogSort.RECENTLY_ADDED -> "${artist.albumCount}"
+                                    CatalogSort.ALPHABETICAL,
+                                    CatalogSort.CREATOR,
+                                    -> FastScrollMath.sectionLetter(artist.name)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(
-                                items = state.artists,
-                                key = { it.id },
-                                contentType = { "artist" },
-                            ) { artist ->
-                                val countText = if (artist.albumCount == 1) "1 album" else "${artist.albumCount} albums"
-                                CatalogCollectionRow(
-                                    title = artist.name,
-                                    subtitle = countText,
-                                    imageUrl = artist.artworkUrl,
-                                    isCircular = true,
-                                    onClick = { onArtistClick(artist.id) },
-                                )
+                            LazyColumn(
+                                state = artistsListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 160.dp),
+                            ) {
+                                items(
+                                    items = state.artists,
+                                    key = { it.id },
+                                    contentType = { "artist" },
+                                ) { artist ->
+                                    val countText = if (artist.albumCount == 1) "1 album" else "${artist.albumCount} albums"
+                                    CatalogCollectionRow(
+                                        title = artist.name,
+                                        subtitle = countText,
+                                        imageUrl = artist.artworkUrl,
+                                        isCircular = true,
+                                        onClick = { onArtistClick(artist.id) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            CatalogTab.SONGS -> {
-                if (state.tracks.isEmpty()) {
-                    EmptyState(
-                        title = stringResource(R.string.library_empty_title),
-                        subtitle = stringResource(R.string.library_empty_subtitle),
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    val songsListState = rememberLazyListState()
-                    LazyColumnFastScroller(
-                        listState = songsListState,
-                        itemCount = state.tracks.size,
-                        bottomPadding = 164.dp,
-                        bubbleLabelForIndex = { idx ->
-                            val track = state.tracks.getOrNull(idx) ?: return@LazyColumnFastScroller null
-                            when (state.selectedSort) {
-                                CatalogSort.ALPHABETICAL -> FastScrollMath.sectionLetter(track.title)
-                                CatalogSort.CREATOR -> FastScrollMath.sectionLetter(track.artistName)
-                                CatalogSort.RECENTLY_ADDED -> "#${idx + 1}"
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        LazyColumn(
-                            state = songsListState,
+                CatalogTab.SONGS -> {
+                    if (state.tracks.isEmpty()) {
+                        EmptyState(
+                            title = stringResource(R.string.library_empty_title),
+                            subtitle = stringResource(R.string.library_empty_subtitle),
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 160.dp),
+                        )
+                    } else {
+                        val songsListState = rememberLazyListState()
+                        LazyColumnFastScroller(
+                            listState = songsListState,
+                            itemCount = state.tracks.size,
+                            bottomPadding = 164.dp,
+                            bubbleLabelForIndex = { idx ->
+                                val track = state.tracks.getOrNull(idx) ?: return@LazyColumnFastScroller null
+                                when (state.selectedSort) {
+                                    CatalogSort.ALPHABETICAL -> FastScrollMath.sectionLetter(track.title)
+                                    CatalogSort.CREATOR -> FastScrollMath.sectionLetter(track.artistName)
+                                    CatalogSort.RECENTLY_ADDED -> "#${idx + 1}"
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
                         ) {
-                            itemsIndexed(
-                                items = state.tracks,
-                                key = { _, track -> "cat_${track.id}" },
-                                contentType = { _, _ -> "track" },
-                            ) { index, track ->
-                                TrackRow(
-                                    track = track,
-                                    isPlaying = track.id == state.activeTrackId,
-                                    enabled = !state.isOffline || track.isDownloaded,
-                                    // Keep horizontal right-swipe free for smoothly swiping back to Library
-                                    enableSwipeToQueue = false,
-                                    onClick = { onTrackClick(state.tracks, index) },
-                                    onAddToQueue = { onAddToQueue(track) },
-                                    onAddToPlaylist = { onAddToPlaylist(track) },
-                                    onToggleDownload = { onToggleTrackDownload(track) },
-                                    onGoToAlbum = track.albumId?.let { id -> { onAlbumClick(id) } },
-                                    onGoToArtist = { onGoToTrackArtist(track) },
-                                )
+                            LazyColumn(
+                                state = songsListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 160.dp),
+                            ) {
+                                itemsIndexed(
+                                    items = state.tracks,
+                                    key = { _, track -> "cat_${track.id}" },
+                                    contentType = { _, _ -> "track" },
+                                ) { index, track ->
+                                    TrackRow(
+                                        track = track,
+                                        isPlaying = track.id == state.activeTrackId,
+                                        enabled = !state.isOffline || track.isDownloaded,
+                                        // Keep horizontal right-swipe free for smoothly swiping back to Library
+                                        enableSwipeToQueue = false,
+                                        onClick = { onTrackClick(state.tracks, index) },
+                                        onAddToQueue = { onAddToQueue(track) },
+                                        onAddToPlaylist = { onAddToPlaylist(track) },
+                                        onToggleDownload = { onToggleTrackDownload(track) },
+                                        onGoToAlbum = track.albumId?.let { id -> { onAlbumClick(id) } },
+                                        onGoToArtist = { onGoToTrackArtist(track) },
+                                    )
+                                }
                             }
                         }
                     }
