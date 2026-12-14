@@ -3,6 +3,7 @@ package com.musicplayer.feature.search
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.musicplayer.core.common.AppResult
+import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.SearchResults
 import com.musicplayer.core.model.Track
 import com.musicplayer.core.network.OfflineStateProvider
@@ -30,6 +31,7 @@ data class SearchUiState(
     val activeTrackId: String? = null,
     val offlineStatus: OfflineStatus = OfflineStatus(),
     val errorMessage: String? = null,
+    val recentSearches: List<String> = emptyList(),
 ) {
     val isOffline: Boolean get() = offlineStatus.isOffline
 }
@@ -41,6 +43,7 @@ class SearchViewModel @Inject constructor(
     private val syncRepository: SyncRepository,
     private val playbackController: PlaybackController,
     private val offlineStateProvider: OfflineStateProvider,
+    private val preferencesDataStore: UserPreferencesDataStore,
 ) : ViewModel() {
 
     private val queryFlow = MutableStateFlow("")
@@ -59,6 +62,14 @@ class SearchViewModel @Inject constructor(
                 .distinctUntilChanged()
                 .collectLatest { trackId ->
                     _uiState.update { it.copy(activeTrackId = trackId) }
+                }
+        }
+        viewModelScope.launch {
+            preferencesDataStore.userPreferences
+                .map { it.recentSearches }
+                .distinctUntilChanged()
+                .collectLatest { recent ->
+                    _uiState.update { it.copy(recentSearches = recent) }
                 }
         }
 
@@ -112,8 +123,36 @@ class SearchViewModel @Inject constructor(
         onQueryChanged("")
     }
 
+    fun onSearchSubmitted() {
+        rememberCurrentQuery()
+    }
+
+    fun onSearchResultOpened() {
+        rememberCurrentQuery()
+    }
+
+    fun onRecentSearchSelected(query: String) {
+        onQueryChanged(query)
+        viewModelScope.launch { preferencesDataStore.addRecentSearch(query) }
+    }
+
+    fun onRemoveRecentSearch(query: String) {
+        viewModelScope.launch { preferencesDataStore.removeRecentSearch(query) }
+    }
+
+    fun onClearRecentSearches() {
+        viewModelScope.launch { preferencesDataStore.clearRecentSearches() }
+    }
+
+    private fun rememberCurrentQuery() {
+        val query = uiState.value.query
+        if (query.isBlank()) return
+        viewModelScope.launch { preferencesDataStore.addRecentSearch(query) }
+    }
+
     fun onPlayTrack(tracks: List<Track>, index: Int) {
         val tapped = tracks.getOrNull(index) ?: return
+        rememberCurrentQuery()
         val isOffline = uiState.value.isOffline
         if (isOffline && !tapped.isDownloaded) return
         val playable = if (isOffline) tracks.filter { it.isDownloaded } else tracks

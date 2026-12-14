@@ -14,6 +14,7 @@ import com.musicplayer.core.model.DownloadQuality
 import com.musicplayer.core.model.DownloadQualityMode
 import com.musicplayer.core.model.Mp3Bitrate
 import com.musicplayer.core.model.ReplayGainMode
+import com.musicplayer.core.model.SearchHistoryCodec
 import com.musicplayer.core.model.UserPreferences
 import com.musicplayer.core.model.WireGuardMode
 import kotlinx.coroutines.flow.Flow
@@ -53,6 +54,7 @@ class UserPreferencesDataStore @Inject constructor(
             daylistRefreshNonce = prefs[KEY_DAYLIST_REFRESH_NONCE] ?: 0L,
             pinnedLibraryKeys = decodePinnedKeys(prefs[KEY_PINNED_LIBRARY_KEYS]),
             leftHandedMode = prefs[KEY_LEFT_HANDED_MODE] ?: false,
+            recentSearches = SearchHistoryCodec.decode(prefs[KEY_RECENT_SEARCHES]),
         )
     }
 
@@ -150,6 +152,39 @@ class UserPreferencesDataStore @Inject constructor(
         dataStore.edit { it[KEY_LEFT_HANDED_MODE] = enabled }
     }
 
+    suspend fun addRecentSearch(query: String) {
+        if (query.isBlank()) return
+        dataStore.edit { prefs ->
+            val updated = SearchHistoryCodec.add(
+                entries = SearchHistoryCodec.decode(prefs[KEY_RECENT_SEARCHES]),
+                query = query,
+            )
+            if (updated.isEmpty()) {
+                prefs.remove(KEY_RECENT_SEARCHES)
+            } else {
+                prefs[KEY_RECENT_SEARCHES] = SearchHistoryCodec.encode(updated).orEmpty()
+            }
+        }
+    }
+
+    suspend fun removeRecentSearch(query: String) {
+        dataStore.edit { prefs ->
+            val updated = SearchHistoryCodec.remove(
+                entries = SearchHistoryCodec.decode(prefs[KEY_RECENT_SEARCHES]),
+                query = query,
+            )
+            if (updated.isEmpty()) {
+                prefs.remove(KEY_RECENT_SEARCHES)
+            } else {
+                prefs[KEY_RECENT_SEARCHES] = SearchHistoryCodec.encode(updated).orEmpty()
+            }
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        dataStore.edit { it.remove(KEY_RECENT_SEARCHES) }
+    }
+
     private fun decodePinnedKeys(raw: String?): List<String> {
         if (raw == null) return UserPreferences.DEFAULT_PINNED_LIBRARY_KEYS
         if (raw.isEmpty()) return emptyList()
@@ -175,5 +210,6 @@ class UserPreferencesDataStore @Inject constructor(
         private val KEY_DAYLIST_REFRESH_NONCE = longPreferencesKey("daylist_refresh_nonce")
         private val KEY_PINNED_LIBRARY_KEYS = stringPreferencesKey("pinned_library_keys")
         private val KEY_LEFT_HANDED_MODE = booleanPreferencesKey("left_handed_mode")
+        private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
     }
 }

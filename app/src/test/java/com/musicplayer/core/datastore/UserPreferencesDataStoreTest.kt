@@ -44,6 +44,7 @@ class UserPreferencesDataStoreTest {
         assertEquals(ReplayGainMode.OFF, prefs.replayGainMode)
         assertEquals(0f, prefs.replayGainPreampDb, 0.001f)
         assertTrue(prefs.selectedMusicLibraryIds.isEmpty())
+        assertTrue(prefs.recentSearches.isEmpty())
     }
 
     @Test
@@ -94,5 +95,36 @@ class UserPreferencesDataStoreTest {
 
         store.setLeftHandedMode(true)
         assertTrue(store.userPreferences.first().leftHandedMode)
+    }
+
+    @Test
+    fun persistsRemovesAndClearsRecentSearches() = runTest {
+        val dataStore = PreferenceDataStoreFactory.create(
+            scope = TestScope(UnconfinedTestDispatcher(testScheduler)),
+            produceFile = { tempFolder.newFile("searches.preferences_pb") },
+        )
+        val store = UserPreferencesDataStore(dataStore)
+
+        store.addRecentSearch("Radiohead")
+        store.addRecentSearch("Portishead")
+        store.addRecentSearch("  radiohead ")
+        assertEquals(
+            listOf("radiohead", "Portishead"),
+            store.userPreferences.first().recentSearches,
+        )
+
+        store.removeRecentSearch("PORTISHEAD")
+        assertEquals(
+            listOf("radiohead"),
+            store.userPreferences.first().recentSearches,
+        )
+
+        repeat(15) { index -> store.addRecentSearch("query $index") }
+        val capped = store.userPreferences.first().recentSearches
+        assertEquals(10, capped.size)
+        assertEquals("query 14", capped.first())
+
+        store.clearRecentSearches()
+        assertTrue(store.userPreferences.first().recentSearches.isEmpty())
     }
 }

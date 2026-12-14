@@ -95,6 +95,9 @@
     <string name="search_prompt_subtitle">Find lossless tracks, albums, artists, and playlists on your Jellyfin server.</string>
     <string name="search_no_results_title">No matches found</string>
     <string name="search_no_results_subtitle">Try a different keyword or refresh your library.</string>
+    <string name="search_history_title">Recent searches</string>
+    <string name="search_history_clear_all">Clear all</string>
+    <string name="search_history_remove">Remove \"%1$s\" from search history</string>
 
     <string name="detail_not_found_title">Item not found</string>
     <string name="detail_not_found_subtitle">Try refreshing your Jellyfin library.</string>

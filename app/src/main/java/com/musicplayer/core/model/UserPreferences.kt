@@ -54,6 +54,7 @@ data class UserPreferences(
     val daylistRefreshNonce: Long = 0L,
     val pinnedLibraryKeys: List<String> = DEFAULT_PINNED_LIBRARY_KEYS,
     val leftHandedMode: Boolean = false,
+    val recentSearches: List<String> = emptyList(),
 ) {
     companion object {
         const val PIN_KEY_FAVORITES = "collection:favorites"

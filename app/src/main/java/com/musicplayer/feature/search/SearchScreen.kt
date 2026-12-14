@@ -1,20 +1,28 @@
 package com.musicplayer.feature.search
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,10 +38,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,10 +76,23 @@ fun SearchRoute(
         onBackClick = onBackClick,
         onQueryChanged = viewModel::onQueryChanged,
         onClearQuery = viewModel::onClearQuery,
-        onAlbumClick = onAlbumClick,
-        onArtistClick = onArtistClick,
+        onSearchSubmitted = viewModel::onSearchSubmitted,
+        onRecentSearchClick = viewModel::onRecentSearchSelected,
+        onRemoveRecentSearch = viewModel::onRemoveRecentSearch,
+        onClearRecentSearches = viewModel::onClearRecentSearches,
+        onAlbumClick = { albumId ->
+            viewModel.onSearchResultOpened()
+            onAlbumClick(albumId)
+        },
+        onArtistClick = { artistId ->
+            viewModel.onSearchResultOpened()
+            onArtistClick(artistId)
+        },
         onGoToTrackArtist = onGoToTrackArtist,
-        onPlaylistClick = onPlaylistClick,
+        onPlaylistClick = { playlistId ->
+            viewModel.onSearchResultOpened()
+            onPlaylistClick(playlistId)
+        },
         onTrackClick = viewModel::onPlayTrack,
         onAddToQueue = viewModel::onAddToQueue,
         onAddToPlaylist = onAddToPlaylist,
@@ -82,6 +107,10 @@ fun SearchScreen(
     onBackClick: () -> Unit,
     onQueryChanged: (String) -> Unit,
     onClearQuery: () -> Unit,
+    onSearchSubmitted: () -> Unit,
+    onRecentSearchClick: (String) -> Unit,
+    onRemoveRecentSearch: (String) -> Unit,
+    onClearRecentSearches: () -> Unit,
     onAlbumClick: (String) -> Unit,
     onArtistClick: (String) -> Unit,
     onGoToTrackArtist: (Track) -> Unit,
@@ -93,6 +122,7 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
 ) {
     val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(Unit) {
         if (state.query.isEmpty()) {
@@ -144,6 +174,13 @@ fun SearchScreen(
                 },
                 singleLine = true,
                 shape = MaterialTheme.shapes.large,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        onSearchSubmitted()
+                        keyboardController?.hide()
+                    },
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -169,6 +206,16 @@ fun SearchScreen(
             }
 
             when {
+                state.query.isBlank() && state.recentSearches.isNotEmpty() -> {
+                    RecentSearchesList(
+                        recentSearches = state.recentSearches,
+                        onRecentSearchClick = onRecentSearchClick,
+                        onRemoveRecentSearch = onRemoveRecentSearch,
+                        onClearRecentSearches = onClearRecentSearches,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
                 state.query.isBlank() -> {
                     EmptyState(
                         title = stringResource(R.string.search_prompt_title),
@@ -285,6 +332,78 @@ fun SearchScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RecentSearchesList(
+    recentSearches: List<String>,
+    onRecentSearchClick: (String) -> Unit,
+    onRemoveRecentSearch: (String) -> Unit,
+    onClearRecentSearches: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        item(key = "search_history_header") {
+            SectionHeader(
+                title = stringResource(R.string.search_history_title),
+                actionLabel = stringResource(R.string.search_history_clear_all),
+                onActionClick = onClearRecentSearches,
+            )
+        }
+        items(
+            items = recentSearches,
+            key = { "search_history_${it.lowercase()}" },
+        ) { query ->
+            RecentSearchRow(
+                query = query,
+                onClick = { onRecentSearchClick(query) },
+                onRemove = { onRemoveRecentSearch(query) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecentSearchRow(
+    query: String,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = 52.dp)
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.History,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = query,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onRemove) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.search_history_remove, query),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
