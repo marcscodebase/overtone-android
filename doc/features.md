@@ -62,6 +62,7 @@ A complete, code-verified overview of all features currently implemented in **Ov
   - **Explore by Genre & Era:** Synced Jellyfin **Genre** chips (cached locally in Room) and **Decade** chips (`2020s`, `2010s`, `90s`, …) opening dedicated genre/era Smart Mixes powered by Jellyfin's `InstantMixApi` online and Room locally offline.
   - **Curated Discovery Album Shelves** (all with **Show all** list views): **More from Artists You Love** (unplayed albums by your favorite/most-played artists), **Rediscover Albums** (previously played albums with relative *last played* labels), **Unplayed Gems** (daily-rotated unplayed server albums), and **Recently Added**, followed by compact **Your Playlists** and **Recently Played** sections.
 - **Unified Online & Offline Search:** Auto-focused, 300 ms debounced live Jellyfin search across songs, albums, artists, and playlists, automatically falling back to cached local Room search when offline with a visible local-results indicator banner.
+- **Spotify-Style Recent Searches:** Locally persisted search history (up to 10 queries) shown on the empty search screen, with tap-to-rerun, a per-entry remove (`✕`) action, and **Clear all** — stored on-device only and never synced to Jellyfin.
 
 ---
 
