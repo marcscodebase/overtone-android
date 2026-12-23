@@ -31,6 +31,7 @@ import com.musicplayer.R
 import com.musicplayer.core.database.dao.TrackDao
 import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.AudioOutputType
+import com.musicplayer.core.model.LocalMediaId
 import com.musicplayer.core.model.ReplayGainMode
 import com.musicplayer.core.network.NetworkMonitor
 import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
@@ -109,6 +110,7 @@ class MusicPlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val currentMediaId = MutableStateFlow<String?>(null)
     private val currentTrackIsFavorite = MutableStateFlow(false)
+    private val currentTrackIsLocalOnly = MutableStateFlow(false)
 
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var exoPlayer: ExoPlayer? = null
@@ -179,13 +181,13 @@ class MusicPlaybackService : MediaLibraryService() {
         player.addListener(
             object : Player.Listener {
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    currentMediaId.value = mediaItem?.mediaId
+                    updateCurrentMediaId(mediaItem?.mediaId)
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     val id = player.currentMediaItem?.mediaId
                     if (id != null && currentMediaId.value != id) {
-                        currentMediaId.value = id
+                        updateCurrentMediaId(id)
                     }
                     if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
                         usbBitPerfectController.clear()
@@ -239,9 +241,7 @@ class MusicPlaybackService : MediaLibraryService() {
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(sessionCommands)
                         .setAvailablePlayerCommands(playerCommands)
-                        .setMediaButtonPreferences(
-                            listOf(buildFavoriteCommandButton(currentTrackIsFavorite.value)),
-                        )
+                        .setMediaButtonPreferences(favoriteButtonPreferences())
                         .build()
                 }
 
@@ -273,7 +273,7 @@ class MusicPlaybackService : MediaLibraryService() {
         )
             .setSessionActivity(sessionActivityIntent)
             .setBitmapLoader(coilBitmapLoader)
-            .setMediaButtonPreferences(listOf(buildFavoriteCommandButton(isFavorite = false)))
+            .setMediaButtonPreferences(emptyList())
             .build()
 
         observeCurrentTrackFavoriteState()
@@ -295,9 +295,7 @@ class MusicPlaybackService : MediaLibraryService() {
                     val currentArtworkUri = exoPlayer?.currentMediaItem?.mediaMetadata?.artworkUri
                     if (coilBitmapLoader.hasFailedLoadFor(currentArtworkUri)) {
                         coilBitmapLoader.clearFailedMarker(currentArtworkUri)
-                        mediaLibrarySession?.setMediaButtonPreferences(
-                            listOf(buildFavoriteCommandButton(currentTrackIsFavorite.value)),
-                        )
+                        mediaLibrarySession?.setMediaButtonPreferences(favoriteButtonPreferences())
                     }
                 }
         }
@@ -309,25 +307,46 @@ class MusicPlaybackService : MediaLibraryService() {
             currentMediaId
                 .flatMapLatest { trackId ->
                     if (trackId.isNullOrBlank()) {
-                        flowOf(false)
+                        flowOf(FavoriteSessionState())
                     } else {
-                        trackDao.observeIsFavorite(trackId).map { it == true }
+                        combine(
+                            trackDao.observeIsFavorite(trackId),
+                            trackDao.observeIsLocalOnly(trackId),
+                        ) { isFavorite, isLocalOnly ->
+                            val local = isLocalOnly == 1
+                            FavoriteSessionState(
+                                isFavorite = !local && isFavorite == true,
+                                isLocalOnly = local,
+                            )
+                        }
                     }
                 }
                 .distinctUntilChanged()
-                .collect { isFavorite ->
-                    currentTrackIsFavorite.value = isFavorite
+                .collect { state ->
+                    currentTrackIsFavorite.value = state.isFavorite
+                    currentTrackIsLocalOnly.value = state.isLocalOnly
                     mediaLibrarySession?.setMediaButtonPreferences(
-                        listOf(buildFavoriteCommandButton(isFavorite)),
+                        if (state.isLocalOnly) emptyList() else {
+                            listOf(buildFavoriteCommandButton(state.isFavorite))
+                        },
                     )
                 }
         }
+    }
+
+    private fun updateCurrentMediaId(id: String?) {
+        currentMediaId.value = id
+        // Set immediately from the synthetic ID so there is no window where a newly started
+        // local-only track still shows the previous track's favorite affordance.
+        currentTrackIsLocalOnly.value = LocalMediaId.isLocalTrackId(id)
     }
 
     private fun toggleCurrentTrackFavorite() {
         val trackId = exoPlayer?.currentMediaItem?.mediaId
             ?: currentMediaId.value
             ?: return
+        // Local-only songs are not Jellyfin favorites and must never be reported as saved.
+        if (currentTrackIsLocalOnly.value || LocalMediaId.isLocalTrackId(trackId)) return
         val targetFavorite = !currentTrackIsFavorite.value
         currentTrackIsFavorite.value = targetFavorite
         mediaLibrarySession?.setMediaButtonPreferences(
@@ -338,6 +357,18 @@ class MusicPlaybackService : MediaLibraryService() {
             syncRepository.setTrackFavorite(trackId, targetFavorite)
         }
     }
+
+    private fun favoriteButtonPreferences(): List<CommandButton> =
+        if (currentTrackIsLocalOnly.value || LocalMediaId.isLocalTrackId(currentMediaId.value)) {
+            emptyList()
+        } else {
+            listOf(buildFavoriteCommandButton(currentTrackIsFavorite.value))
+        }
+
+    private data class FavoriteSessionState(
+        val isFavorite: Boolean = false,
+        val isLocalOnly: Boolean = false,
+    )
 
     private fun buildFavoriteCommandButton(isFavorite: Boolean): CommandButton {
         val icon = if (isFavorite) {

@@ -91,6 +91,9 @@ class DownloadWorker @AssistedInject constructor(
             downloadDao.updateStatus(trackId, DownloadStatus.FAILED, "Track metadata missing")
             return Result.failure()
         }
+        if (track.origin == com.musicplayer.core.model.TrackOrigin.LOCAL) {
+            return Result.success()
+        }
         val album = track.albumId?.let { albumDao.getById(it) }
 
         val safeWorkDirName = trackId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64).ifEmpty { "track" }
@@ -109,7 +112,7 @@ class DownloadWorker @AssistedInject constructor(
 
         return try {
             // Check if a verified copy of this track in the requested quality already exists in
-            // Music/Overtone/ (e.g. from a previous install) to avoid re-downloading and `(1)` duplicates.
+            // Music/ (e.g. from a previous install) to avoid re-downloading and `(1)` duplicates.
             val expectedExt = if (quality.mode == DownloadQualityMode.MP3) {
                 "mp3"
             } else {
@@ -147,6 +150,8 @@ class DownloadWorker @AssistedInject constructor(
                         fileSizeBytes = preExisting.sizeBytes,
                         downloadedAt = System.currentTimeMillis(),
                         errorMessage = null,
+                        isAppManaged = preExisting.inspectedTags.trackId
+                            ?.equals(trackId, ignoreCase = true) == true,
                     ),
                 )
                 return Result.success()
@@ -239,10 +244,13 @@ class DownloadWorker @AssistedInject constructor(
                 artist = track.artistName,
                 album = track.albumName,
                 durationMs = track.durationMs,
+                expectedTrackId = trackId,
             )
 
             if (isStopped || downloadDao.countRefsForTrack(trackId) == 0) {
-                mediaStoreAudioWriter.delete(published.contentUri)
+                if (published.isAppManaged) {
+                    mediaStoreAudioWriter.delete(published.contentUri)
+                }
                 return Result.success()
             }
 
@@ -258,11 +266,16 @@ class DownloadWorker @AssistedInject constructor(
                     transcodeSource = prepared.transcodeSource,
                     downloadedAt = System.currentTimeMillis(),
                     errorMessage = null,
+                    isAppManaged = published.isAppManaged,
                 ),
             )
 
-            // Remove stale previous file if format/quality changed (e.g. FLAC <-> MP3)
-            if (!previousUri.isNullOrBlank() && previousUri != published.contentUri) {
+            // Remove a stale previous file only when Overtone created it. Never delete an
+            // adopted user file just because the quality changed.
+            if (!previousUri.isNullOrBlank() &&
+                previousUri != published.contentUri &&
+                existing.isAppManaged
+            ) {
                 mediaStoreAudioWriter.delete(previousUri)
             }
 

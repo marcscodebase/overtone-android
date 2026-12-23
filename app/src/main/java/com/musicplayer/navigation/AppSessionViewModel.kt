@@ -61,6 +61,10 @@ class AppSessionViewModel @Inject constructor(
                     _sessionState.value = AppSessionState.Authenticated(session)
                     librarySyncScheduler.ensurePeriodicSyncScheduled()
                     launch { runCatching { downloadRepository.reconcileDownloads() } }
+                    // Ensure the catalog is authoritative before local-only Music/ import runs.
+                    if (libraryRepository.lastFullSyncTimeMs.value == 0L) {
+                        launch { runCatching { libraryRepository.syncLibrary() } }
+                    }
 
                     // React to offline -> online transitions with an immediate flush + fast/full sync
                     launch {
@@ -118,7 +122,9 @@ class AppSessionViewModel @Inject constructor(
 
         viewModelScope.launch {
             val lastFull = libraryRepository.lastFullSyncTimeMs.value
-            val isFullStale = lastFull > 0L &&
+            // The very first foreground pass must perform a full sync; otherwise the catalog
+            // stays partial and local Music/ import cannot safely run.
+            val isFullStale = lastFull == 0L ||
                 (System.currentTimeMillis() - lastFull) >= FULL_SYNC_STALE_MS
             if (isFullStale) {
                 libraryRepository.syncLibrary()

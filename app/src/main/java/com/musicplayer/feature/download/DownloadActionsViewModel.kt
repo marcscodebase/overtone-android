@@ -71,8 +71,13 @@ class DownloadActionsViewModel @Inject constructor(
 
     fun onReconcileDownloads() {
         viewModelScope.launch {
-            val result = downloadRepository.reconcileDownloads()
+            val result = downloadRepository.reconcileDownloads(forceLocalScan = true)
             val parts = buildList {
+                if (result.importedLocalCount > 0) {
+                    add(
+                        "imported ${result.importedLocalCount} local song${if (result.importedLocalCount == 1) "" else "s"}",
+                    )
+                }
                 if (result.adoptedExistingCount > 0) {
                     add(
                         "Found ${result.adoptedExistingCount} existing offline song${if (result.adoptedExistingCount == 1) "" else "s"}",

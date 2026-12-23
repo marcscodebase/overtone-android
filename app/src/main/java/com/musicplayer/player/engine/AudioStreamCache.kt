@@ -15,7 +15,7 @@ import javax.inject.Singleton
  * Bounded LRU disk cache for streamed Jellyfin audio (both direct-play tracks and HLS segments).
  *
  * Keeps recently streamed tracks hot across replays, seeks, and brief cellular drops without
- * duplicating files already saved in `Music/Overtone/` (local `content://` URIs bypass HTTP
+ * duplicating files already saved in `Music/` (local `content://` URIs bypass HTTP
  * `CacheDataSource` automatically via `DefaultDataSource`).
  */
 @OptIn(UnstableApi::class)

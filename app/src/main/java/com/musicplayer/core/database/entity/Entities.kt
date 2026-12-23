@@ -1,5 +1,6 @@
 package com.musicplayer.core.database.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -7,6 +8,7 @@ import com.musicplayer.core.model.DownloadOwnerType
 import com.musicplayer.core.model.DownloadQualityMode
 import com.musicplayer.core.model.DownloadStatus
 import com.musicplayer.core.model.SyncActionType
+import com.musicplayer.core.model.TrackOrigin
 import com.musicplayer.core.model.TranscodeSource
 
 @Entity(
@@ -46,6 +48,8 @@ data class TrackEntity(
     val year: Int? = null,
     val premiereDate: Long? = null,
     val genresJson: String? = null,
+    @ColumnInfo(defaultValue = "'JELLYFIN'") val origin: TrackOrigin = TrackOrigin.JELLYFIN,
+    val localUri: String? = null,
 )
 
 @Entity(
@@ -67,6 +71,7 @@ data class AlbumEntity(
     val primaryImageTag: String? = null,
     val premiereDate: Long? = null,
     val genresJson: String? = null,
+    @ColumnInfo(defaultValue = "'JELLYFIN'") val origin: TrackOrigin = TrackOrigin.JELLYFIN,
 )
 
 @Entity(tableName = "artists")
@@ -76,6 +81,7 @@ data class ArtistEntity(
     val albumCount: Int = 0,
     val isFavorite: Boolean = false,
     val primaryImageTag: String? = null,
+    @ColumnInfo(defaultValue = "'JELLYFIN'") val origin: TrackOrigin = TrackOrigin.JELLYFIN,
 )
 
 @Entity(tableName = "playlists")
@@ -122,6 +128,7 @@ data class DownloadRecordEntity(
     val transcodeSource: TranscodeSource = TranscodeSource.ORIGINAL,
     val downloadedAt: Long? = null,
     val errorMessage: String? = null,
+    @ColumnInfo(defaultValue = "1") val isAppManaged: Boolean = true,
 )
 
 @Entity(

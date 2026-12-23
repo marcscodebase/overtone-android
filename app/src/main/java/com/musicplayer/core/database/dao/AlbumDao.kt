@@ -28,6 +28,9 @@ interface AlbumDao {
     @Query("SELECT * FROM albums WHERE id = :albumId")
     suspend fun getById(albumId: String): AlbumEntity?
 
+    @Query("SELECT * FROM albums WHERE id IN (:albumIds)")
+    suspend fun getByIds(albumIds: List<String>): List<AlbumEntity>
+
     @Upsert
     suspend fun upsertAll(albums: List<AlbumEntity>)
 
@@ -42,11 +45,18 @@ interface AlbumDao {
 
     @Transaction
     suspend fun pruneStaleAlbums(validIds: Set<String>) {
-        val staleIds = getAllIds().filterNot { it in validIds }
+        val localIds = getLocalIds().toSet()
+        val staleIds = getAllIds().filterNot { it in validIds || it in localIds }
         staleIds.chunked(500).forEach { chunk ->
             deleteByIds(chunk)
         }
     }
+
+    @Query("SELECT id FROM albums WHERE origin = 'LOCAL'")
+    suspend fun getLocalIds(): List<String>
+
+    @Query("DELETE FROM albums WHERE origin = 'LOCAL' AND id NOT IN (:seenIds)")
+    suspend fun pruneLocalAlbums(seenIds: List<String>)
 
     @Query("DELETE FROM albums")
     suspend fun clearAll()

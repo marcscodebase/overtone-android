@@ -134,10 +134,12 @@ fun ArtistDetailScreen(
                 },
                 actions = {
                     state.artist?.let { artist ->
-                        AnimatedFavoriteIconButton(
-                            isFavorite = artist.isFavorite,
-                            onClick = onToggleArtistFavorite,
-                        )
+                        if (!artist.isLocalOnly) {
+                            AnimatedFavoriteIconButton(
+                                isFavorite = artist.isFavorite,
+                                onClick = onToggleArtistFavorite,
+                            )
+                        }
                     }
                 },
             )
@@ -176,7 +178,7 @@ fun ArtistDetailScreen(
                     )
                 }
 
-                if (state.favoriteTracks.isNotEmpty()) {
+                if (state.favoriteTracks.isNotEmpty() && artist?.isLocalOnly != true) {
                     item(key = "artist_liked_songs_row") {
                         ArtistLikedSongsRow(
                             likedCount = state.favoriteTracks.size,

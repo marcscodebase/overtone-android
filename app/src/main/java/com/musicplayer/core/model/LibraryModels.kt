@@ -42,6 +42,18 @@ object GenresCodec {
     }
 }
 
+enum class TrackOrigin {
+    JELLYFIN,
+    LOCAL,
+}
+
+object LocalMediaId {
+    const val TRACK_PREFIX = "local:track:"
+
+    fun isLocalTrackId(id: String?): Boolean =
+        id?.startsWith(TRACK_PREFIX, ignoreCase = true) == true
+}
+
 enum class InstantMixSeedKind {
     TRACK,
     ALBUM,
@@ -81,6 +93,7 @@ data class Track(
     val year: Int? = null,
     val premiereDate: Long? = null,
     val genres: List<String> = emptyList(),
+    val isLocalOnly: Boolean = false,
 ) {
     val resolvedArtists: List<TrackArtist>
         get() = if (artists.isNotEmpty()) {
@@ -103,6 +116,7 @@ data class Album(
     val artworkUrl: String?,
     val premiereDate: Long? = null,
     val genres: List<String> = emptyList(),
+    val isLocalOnly: Boolean = false,
 )
 
 data class Artist(
@@ -111,6 +125,7 @@ data class Artist(
     val albumCount: Int,
     val isFavorite: Boolean,
     val artworkUrl: String?,
+    val isLocalOnly: Boolean = false,
 )
 
 data class Playlist(

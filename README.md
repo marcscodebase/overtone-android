@@ -64,7 +64,7 @@ Overtone is part of a platform-native client family across **Android**, **macOS*
 - **3-Zone Home & Smart Discovery:** Compact 2×3 *Jump Back In* speed-dial, *Made For You* smart mixes (*Daylist*, *On Repeat*, live *Jellyfin Instant Mix* with offline fallback, *Time Capsule*, *Deep Cuts*), *Album Spotlight*, Genre & Era mixes, and curated rediscovery shelves.
 - **Personal Library & Full Catalog:** Curated Spotify-style personal **Library** with pinning and playlist folders alongside a dedicated **Catalog** tab for browsing huge Jellyfin servers cleanly.
 - **Built-In App-Only WireGuard Tunnel:** Embedded `wireguard-go` + `gVisor netstack` userspace tunnel with automatic Home LAN detection, smooth Wi-Fi ↔ mobile data handoffs, and zero Android system VPN slot usage.
-- **Offline Downloads & Hybrid MP3 Compression:** Save untouched lossless files or compressed MP3s (server-side transcoding with on-device LAME fallback) to `Music/Overtone/` with embedded artwork, ReplayGain, and synced LRC lyrics.
+- **Offline Downloads & Hybrid MP3 Compression:** Save untouched lossless files or compressed MP3s (server-side transcoding with on-device LAME fallback) directly to `Music/<Artist>/<Album>/` (Jellyfin-compatible) with embedded artwork, ReplayGain, and synced LRC lyrics — and imports local-only songs from `Music/` into the library.
 - **Pure Material You & One-Handed Ergonomics:** Dynamic wallpaper theming (including a Material You monochrome adaptive icon), vertical alphabetical fast-scroller with opposite-side index rail, lockscreen Quick Favorite (`+`/`✓`) control, and optional **Left-Handed Mode**.
 
 > See [doc/features.md](doc/features.md) for the complete code-verified feature reference.

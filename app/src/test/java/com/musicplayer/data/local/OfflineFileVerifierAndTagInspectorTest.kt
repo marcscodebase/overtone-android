@@ -152,6 +152,24 @@ class OfflineFileVerifierAndTagInspectorTest {
     }
 
     @Test
+    fun verifiesUntaggedFilesInTheSharedMusicRoot() {
+        val track = sampleTrack()
+        val sharedRootFile = ScannedMediaStoreAudio(
+            id = 2L,
+            contentUri = "content://media/external/audio/media/2",
+            relativePath = "Music/Pink Floyd/The Dark Side of the Moon/",
+            displayName = "04 - Time.flac",
+            sizeBytes = 24_000_000L,
+            durationMs = 412_500L,
+            title = "Time",
+            artist = "Pink Floyd",
+            album = "The Dark Side of the Moon",
+            dateModifiedSeconds = 1_700_000_000L,
+        )
+        assertTrue(OfflineFileVerifier.verifyFileMatchesTrack(sharedRootFile, track))
+    }
+
+    @Test
     fun verifiesLegacyFilesWithoutTrackIdUsingStrictPathDurationAndTags() {
         val track = sampleTrack()
         val legacyFile = ScannedMediaStoreAudio(

@@ -2,6 +2,7 @@ package com.musicplayer.feature.library.playlist
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.musicplayer.core.common.AppResult
 import com.musicplayer.core.database.dao.PlaylistDao
 import com.musicplayer.core.model.Playlist
 import com.musicplayer.core.model.Track
@@ -68,10 +69,15 @@ class PlaylistPickerViewModel @Inject constructor(
 
     fun autoFavoriteTrack(track: Track) {
         if (track.isFavorite) return
-        playbackController.updateTrackFavorite(track.id, true)
         viewModelScope.launch {
-            syncRepository.setTrackFavorite(track.id, true)
-            _feedbackMessages.tryEmit("Added \"${track.title}\" to Favorites")
+            when (val result = syncRepository.setTrackFavorite(track.id, true)) {
+                is AppResult.Success -> {
+                    playbackController.updateTrackFavorite(track.id, true)
+                    _feedbackMessages.tryEmit("Added \"${track.title}\" to Favorites")
+                }
+
+                is AppResult.Error -> _feedbackMessages.tryEmit(result.error.message)
+            }
         }
     }
 
@@ -83,9 +89,15 @@ class PlaylistPickerViewModel @Inject constructor(
         targetPlaylistIds: Set<String>,
     ) {
         viewModelScope.launch {
+            val failures = mutableListOf<String>()
             if (targetFavorite != initialFavorite) {
-                playbackController.updateTrackFavorite(track.id, targetFavorite)
-                syncRepository.setTrackFavorite(track.id, targetFavorite)
+                when (val result = syncRepository.setTrackFavorite(track.id, targetFavorite)) {
+                    is AppResult.Success -> {
+                        playbackController.updateTrackFavorite(track.id, targetFavorite)
+                    }
+
+                    is AppResult.Error -> failures += result.error.message
+                }
             }
 
             val diff = PlaylistMembershipDiff.calculate(
@@ -94,11 +106,18 @@ class PlaylistPickerViewModel @Inject constructor(
             )
 
             diff.playlistIdsToAdd.forEach { playlistId ->
-                playlistRepository.addTracksToPlaylist(playlistId, listOf(track.id))
+                val result = playlistRepository.addTracksToPlaylist(playlistId, listOf(track.id))
+                if (result is AppResult.Error) failures += result.error.message
             }
             diff.playlistIdsToRemove.forEach { playlistId ->
                 val itemId = initialMembership[playlistId] ?: return@forEach
-                playlistRepository.removeTrackFromPlaylist(playlistId, itemId)
+                val result = playlistRepository.removeTrackFromPlaylist(playlistId, itemId)
+                if (result is AppResult.Error) failures += result.error.message
+            }
+
+            if (failures.isNotEmpty()) {
+                _feedbackMessages.tryEmit(failures.first())
+                return@launch
             }
 
             val addedCount = diff.playlistIdsToAdd.size
@@ -125,12 +144,19 @@ class PlaylistPickerViewModel @Inject constructor(
 
     fun createPlaylistWithTrack(name: String, folderName: String?, track: Track) {
         viewModelScope.launch {
-            playlistRepository.createPlaylist(
-                name = name,
-                folderName = folderName,
-                initialTrackIds = listOf(track.id),
-            )
-            _feedbackMessages.tryEmit("Added \"${track.title}\" to \"$name\"")
+            when (
+                val result = playlistRepository.createPlaylist(
+                    name = name,
+                    folderName = folderName,
+                    initialTrackIds = listOf(track.id),
+                )
+            ) {
+                is AppResult.Success -> {
+                    _feedbackMessages.tryEmit("Added \"${track.title}\" to \"$name\"")
+                }
+
+                is AppResult.Error -> _feedbackMessages.tryEmit(result.error.message)
+            }
         }
     }
 }

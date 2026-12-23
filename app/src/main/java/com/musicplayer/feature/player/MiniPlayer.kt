@@ -184,12 +184,14 @@ fun MiniPlayer(
                         isBuffering = state.isBuffering,
                         onClick = onTogglePlayPause,
                     )
-                    AnimatedSaveIconButton(
-                        isSaved = isTrackSaved,
-                        onClick = onSaveOrAddToPlaylist,
-                        iconSize = 24.dp,
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    if (!track.isLocalOnly) {
+                        AnimatedSaveIconButton(
+                            isSaved = isTrackSaved,
+                            onClick = onSaveOrAddToPlaylist,
+                            iconSize = 24.dp,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
                 } else {
                     MiniPlayerArtwork(
                         track = track,
@@ -243,11 +245,13 @@ fun MiniPlayer(
                         maxVisualDragPx = maxVisualDragPx,
                     )
                 } else {
-                    AnimatedSaveIconButton(
-                        isSaved = isTrackSaved,
-                        onClick = onSaveOrAddToPlaylist,
-                        iconSize = 24.dp,
-                    )
+                    if (!track.isLocalOnly) {
+                        AnimatedSaveIconButton(
+                            isSaved = isTrackSaved,
+                            onClick = onSaveOrAddToPlaylist,
+                            iconSize = 24.dp,
+                        )
+                    }
                     MiniPlayerPlayPauseButton(
                         isPlaying = state.isPlaying,
                         isBuffering = state.isBuffering,

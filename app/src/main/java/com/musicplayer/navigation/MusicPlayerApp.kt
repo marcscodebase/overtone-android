@@ -302,13 +302,16 @@ private fun AuthenticatedShell(
         (activeTrack.isFavorite || activeTrack.id in trackIdsInPlaylists)
 
     val onSaveTrack: (Track) -> Unit = { track ->
-        if (!track.isFavorite) {
-            playlistPickerViewModel.autoFavoriteTrack(track)
-            playlistPickerInitialFavorite = true
-            trackForPlaylistPicker = track.copy(isFavorite = true)
-        } else {
-            playlistPickerInitialFavorite = true
-            trackForPlaylistPicker = track
+        // Local-only songs are not part of Jellyfin favorites or playlists.
+        if (!track.isLocalOnly) {
+            if (!track.isFavorite) {
+                playlistPickerViewModel.autoFavoriteTrack(track)
+                playlistPickerInitialFavorite = true
+                trackForPlaylistPicker = track.copy(isFavorite = true)
+            } else {
+                playlistPickerInitialFavorite = true
+                trackForPlaylistPicker = track
+            }
         }
     }
 

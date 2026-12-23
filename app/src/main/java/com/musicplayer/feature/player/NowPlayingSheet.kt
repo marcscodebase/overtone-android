@@ -161,8 +161,8 @@ fun NowPlayingSheet(
 ) {
     val track = state.currentTrack ?: return
     val downloadStatus = downloadRecord?.status
-    val isTrackDownloaded = downloadStatus == DownloadStatus.COMPLETED &&
-        !downloadRecord.mediaStoreUri.isNullOrBlank()
+    val isTrackDownloaded = track.isLocalOnly ||
+        (downloadStatus == DownloadStatus.COMPLETED && !downloadRecord.mediaStoreUri.isNullOrBlank())
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var qualityMenuExpanded by remember(track.id) { mutableStateOf(false) }
 
@@ -735,65 +735,70 @@ fun NowPlayingSheet(
                         )
                     }
                 }
-                val downloadInteraction = remember { MutableInteractionSource() }
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleDownload()
-                    },
-                    interactionSource = downloadInteraction,
-                    modifier = Modifier.pressScale(downloadInteraction, pressedScale = 0.86f),
-                ) {
-                    AnimatedContent(
-                        targetState = downloadStatus,
-                        transitionSpec = {
-                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.65f, animationSpec = ExpressiveMotion.snappySpring())) togetherWith
-                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.65f))
+                // Local-only files are not Jellyfin downloads, so they have no download action.
+                if (!track.isLocalOnly) {
+                    val downloadInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleDownload()
                         },
-                        label = "now_playing_download_icon",
-                    ) { status ->
-                        when (status) {
-                            DownloadStatus.QUEUED,
-                            DownloadStatus.DOWNLOADING,
-                            DownloadStatus.TRANSCODING,
-                            -> {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            }
+                        interactionSource = downloadInteraction,
+                        modifier = Modifier.pressScale(downloadInteraction, pressedScale = 0.86f),
+                    ) {
+                        AnimatedContent(
+                            targetState = downloadStatus,
+                            transitionSpec = {
+                                (fadeIn(tween(180)) + scaleIn(initialScale = 0.65f, animationSpec = ExpressiveMotion.snappySpring())) togetherWith
+                                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.65f))
+                            },
+                            label = "now_playing_download_icon",
+                        ) { status ->
+                            when (status) {
+                                DownloadStatus.QUEUED,
+                                DownloadStatus.DOWNLOADING,
+                                DownloadStatus.TRANSCODING,
+                                -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                }
 
-                            DownloadStatus.COMPLETED -> {
-                                Icon(
-                                    imageVector = Icons.Rounded.DownloadDone,
-                                    contentDescription = stringResource(R.string.download_remove),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
+                                DownloadStatus.COMPLETED -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DownloadDone,
+                                        contentDescription = stringResource(R.string.download_remove),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
 
-                            DownloadStatus.FAILED -> {
-                                Icon(
-                                    imageVector = Icons.Rounded.ErrorOutline,
-                                    contentDescription = stringResource(R.string.action_retry),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
+                                DownloadStatus.FAILED -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = stringResource(R.string.action_retry),
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
 
-                            null -> {
-                                Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = stringResource(R.string.action_download),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                null -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = stringResource(R.string.action_download),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                AnimatedSaveIconButton(
-                    isSaved = isTrackSaved,
-                    onClick = onSaveOrAddToPlaylist,
-                    iconSize = 26.dp,
-                )
+                if (!track.isLocalOnly) {
+                    AnimatedSaveIconButton(
+                        isSaved = isTrackSaved,
+                        onClick = onSaveOrAddToPlaylist,
+                        iconSize = 26.dp,
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

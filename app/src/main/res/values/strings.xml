@@ -162,7 +162,7 @@
     <string name="settings_ask_download_quality">Ask Quality Every Time</string>
     <string name="settings_ask_download_quality_subtitle">Show Lossless vs. MP3 picker before each download</string>
     <string name="settings_storage_manager">Downloads &amp; Storage</string>
-    <string name="settings_storage_manager_subtitle">Inspect local Music/Overtone files and free up space</string>
+    <string name="settings_storage_manager_subtitle">Inspect downloaded files and free up space</string>
     <string name="download_notification_channel">Audio Downloads</string>
     <string name="download_notification_downloading">Downloading %1$s</string>
     <string name="download_notification_transcoding">Converting to MP3: %1$s</string>
@@ -179,7 +179,7 @@
     <string name="storage_reconcile">Verify files</string>
     <string name="storage_clear_all">Clear all</string>
     <string name="storage_clear_all_title">Clear all downloads?</string>
-    <string name="storage_clear_all_message">This deletes all downloaded audio files from Music/Overtone/ on your device. Your Jellyfin library will not be affected.</string>
+    <string name="storage_clear_all_message">This deletes Overtone-managed downloads from Music/ on your device. Music files you own or added yourself are kept. Your Jellyfin library will not be affected.</string>
     <string name="storage_cache_title">Stream &amp; Artwork Cache</string>
     <string name="storage_cache_breakdown">Audio %1$s • Artwork %2$s • %3$d lyrics cached</string>
     <string name="storage_cache_clear">Clear cache</string>
@@ -314,6 +314,6 @@
     <string name="auth_show_password">Show password</string>
     <string name="auth_hide_password">Hide password</string>
     <string name="settings_sign_out_title">Sign out of Jellyfin?</string>
-    <string name="settings_sign_out_message">Playback will stop and your local library cache will be cleared. Downloaded music files in Music/Overtone/ will remain on your device.</string>
+    <string name="settings_sign_out_message">Playback will stop and your local library cache will be cleared. Music files in Music/ will remain on your device.</string>
     <string name="settings_about_version">Overtone %1$s (%2$d) • GPL-3.0-or-later</string>
 </resources>

@@ -100,6 +100,10 @@ fun TrackRow(
     extraMenuActionLabel: String? = null,
     onExtraMenuAction: (() -> Unit)? = null,
 ) {
+    // Favorites and playlists are Jellyfin server-backed lists; local-only songs have no
+    // server item to sync with, so their save/add actions are intentionally hidden.
+    val effectiveSaveOrAddToPlaylist = if (track.isLocalOnly) null else onSaveOrAddToPlaylist
+    val effectiveAddToPlaylist = if (track.isLocalOnly) null else onAddToPlaylist
     if (enabled && enableSwipeToQueue && onAddToQueue != null) {
         val haptic = LocalHapticFeedback.current
         val dismissState = rememberSwipeToDismissBoxState(
@@ -160,9 +164,9 @@ fun TrackRow(
                 leadingRank = leadingRank,
                 subtitleOverride = subtitleOverride,
                 isTrackSaved = isTrackSaved,
-                onSaveOrAddToPlaylist = onSaveOrAddToPlaylist,
+                onSaveOrAddToPlaylist = effectiveSaveOrAddToPlaylist,
                 onAddToQueue = onAddToQueue,
-                onAddToPlaylist = onAddToPlaylist,
+                onAddToPlaylist = effectiveAddToPlaylist,
                 onToggleDownload = onToggleDownload,
                 onGoToAlbum = onGoToAlbum,
                 onGoToArtist = onGoToArtist,
@@ -182,9 +186,9 @@ fun TrackRow(
             leadingRank = leadingRank,
             subtitleOverride = subtitleOverride,
             isTrackSaved = isTrackSaved,
-            onSaveOrAddToPlaylist = onSaveOrAddToPlaylist,
+            onSaveOrAddToPlaylist = effectiveSaveOrAddToPlaylist,
             onAddToQueue = if (enabled) onAddToQueue else null,
-            onAddToPlaylist = onAddToPlaylist,
+            onAddToPlaylist = effectiveAddToPlaylist,
             onToggleDownload = onToggleDownload,
             onGoToAlbum = onGoToAlbum,
             onGoToArtist = onGoToArtist,
@@ -219,8 +223,9 @@ private fun TrackRowContent(
     val fastScrollPadding = LocalFastScrollerSafePadding.current
     val hasAlbumLink = onGoToAlbum != null && !track.albumId.isNullOrBlank()
     val hasArtistLink = onGoToArtist != null && track.resolvedArtists.isNotEmpty()
+    val showDownloadAction = onToggleDownload != null && !track.isLocalOnly
     val hasMenu = onAddToQueue != null ||
-        onAddToPlaylist != null || onToggleDownload != null ||
+        onAddToPlaylist != null || showDownloadAction ||
         hasAlbumLink || hasArtistLink ||
         (extraMenuActionLabel != null && onExtraMenuAction != null)
 
@@ -393,7 +398,7 @@ private fun TrackRowContent(
                             },
                         )
                     }
-                    if (onToggleDownload != null) {
+                    if (showDownloadAction) {
                         DropdownMenuItem(
                             text = {
                                 Text(

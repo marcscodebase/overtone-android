@@ -11,7 +11,11 @@ data class MediaStoreTarget(
 
 object MediaStorePathBuilder {
 
-    const val ROOT_RELATIVE_PATH = "Music/Overtone"
+    /** Music files now live directly in the shared Jellyfin-compatible `Music/` tree. */
+    const val ROOT_RELATIVE_PATH = "Music"
+
+    /** Previous app-owned folder. Still scanned so existing downloads keep working. */
+    const val LEGACY_ROOT_RELATIVE_PATH = "Music/Overtone"
 
     fun build(
         artistName: String,
@@ -20,6 +24,7 @@ object MediaStorePathBuilder {
         trackNumber: Int?,
         discNumber: Int?,
         extension: String,
+        rootRelativePath: String = ROOT_RELATIVE_PATH,
     ): MediaStoreTarget {
         val cleanExt = extension.trim().trimStart('.').lowercase(Locale.US)
             .filter { it in 'a'..'z' || it in '0'..'9' }
@@ -39,7 +44,7 @@ object MediaStorePathBuilder {
             else -> ""
         }
 
-        val relativePath = "$ROOT_RELATIVE_PATH/$safeArtist/$safeAlbum/"
+        val relativePath = "$rootRelativePath/$safeArtist/$safeAlbum/"
         val displayName = "$trackPrefix$safeTitle.$cleanExt"
 
         return MediaStoreTarget(

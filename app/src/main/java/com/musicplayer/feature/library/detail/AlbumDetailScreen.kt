@@ -104,46 +104,49 @@ fun AlbumDetailScreen(
                 },
                 actions = {
                     state.album?.let { album ->
-                        val allTracksDownloaded = state.tracks.isNotEmpty() && state.tracks.all { it.isDownloaded }
-                        IconButton(
-                            enabled = !state.isDownloadingAny,
-                            onClick = {
-                                if (state.isAlbumPinnedDownloaded || allTracksDownloaded) {
-                                    onRemoveAlbumDownload(album.id, album.title)
-                                } else {
-                                    onDownloadAlbum(album.id, album.title)
-                                }
-                            },
-                        ) {
-                            when {
-                                state.isDownloadingAny -> {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                }
+                        if (!album.isLocalOnly) {
+                            val allTracksDownloaded =
+                                state.tracks.isNotEmpty() && state.tracks.all { it.isDownloaded }
+                            IconButton(
+                                enabled = !state.isDownloadingAny,
+                                onClick = {
+                                    if (state.isAlbumPinnedDownloaded || allTracksDownloaded) {
+                                        onRemoveAlbumDownload(album.id, album.title)
+                                    } else {
+                                        onDownloadAlbum(album.id, album.title)
+                                    }
+                                },
+                            ) {
+                                when {
+                                    state.isDownloadingAny -> {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
 
-                                state.isAlbumPinnedDownloaded || allTracksDownloaded -> {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DownloadDone,
-                                        contentDescription = stringResource(R.string.download_remove_album),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
+                                    state.isAlbumPinnedDownloaded || allTracksDownloaded -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DownloadDone,
+                                            contentDescription = stringResource(R.string.download_remove_album),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
 
-                                else -> {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Download,
-                                        contentDescription = stringResource(R.string.download_album),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    else -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = stringResource(R.string.download_album),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
+                            AnimatedFavoriteIconButton(
+                                isFavorite = album.isFavorite,
+                                onClick = onToggleAlbumFavorite,
+                            )
                         }
-                        AnimatedFavoriteIconButton(
-                            isFavorite = album.isFavorite,
-                            onClick = onToggleAlbumFavorite,
-                        )
                     }
                 },
             )
