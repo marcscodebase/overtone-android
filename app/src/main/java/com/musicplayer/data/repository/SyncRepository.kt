@@ -13,6 +13,7 @@ import com.musicplayer.core.datastore.AuthSessionStore
 import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.PlaylistFolderCodec
 import com.musicplayer.core.model.SyncActionType
+import com.musicplayer.core.model.TrackOrigin
 import com.musicplayer.core.network.JellyfinClientProvider
 import com.musicplayer.core.network.NetworkMonitor
 import com.musicplayer.data.worker.OfflineSyncScheduler
@@ -216,19 +217,25 @@ class JellyfinSyncRepository @Inject constructor(
 
     override suspend fun setTrackFavorite(trackId: String, isFavorite: Boolean): AppResult<Unit> =
         withContext(ioDispatcher) {
+            val isLocal = trackDao.getById(trackId)?.origin == TrackOrigin.LOCAL
             trackDao.setFavorite(trackId, isFavorite)
+            if (isLocal) return@withContext AppResult.Success(Unit)
             syncFavoriteRemotely(itemId = trackId, isFavorite = isFavorite)
         }
 
     override suspend fun setAlbumFavorite(albumId: String, isFavorite: Boolean): AppResult<Unit> =
         withContext(ioDispatcher) {
+            val isLocal = albumDao.getById(albumId)?.origin == TrackOrigin.LOCAL
             albumDao.setFavorite(albumId, isFavorite)
+            if (isLocal) return@withContext AppResult.Success(Unit)
             syncFavoriteRemotely(itemId = albumId, isFavorite = isFavorite)
         }
 
     override suspend fun setArtistFavorite(artistId: String, isFavorite: Boolean): AppResult<Unit> =
         withContext(ioDispatcher) {
+            val isLocal = artistDao.getById(artistId)?.origin == TrackOrigin.LOCAL
             artistDao.setFavorite(artistId, isFavorite)
+            if (isLocal) return@withContext AppResult.Success(Unit)
             syncFavoriteRemotely(itemId = artistId, isFavorite = isFavorite)
         }
 

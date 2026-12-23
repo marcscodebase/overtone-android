@@ -32,6 +32,8 @@ data class ScannedMediaStoreAudio(
     val album: String?,
     val dateModifiedSeconds: Long,
     val inspectedTags: InspectedAudioTags = InspectedAudioTags(),
+    val trackNumber: Int? = null,
+    val discNumber: Int? = null,
 ) {
     val extension: String
         get() = displayName.substringAfterLast('.', "").lowercase(Locale.US)
@@ -454,9 +456,9 @@ object AudioTagInspector {
 }
 
 /**
- * Pure verification policy that matches existing files in `Music/Overtone/` against Jellyfin
- * library tracks without false positives, supporting both embedded Track-ID tags and legacy files
- * from previous app installs.
+ * Pure verification policy that matches existing files in the shared `Music/` tree (and the
+ * legacy `Music/Overtone/` folder) against Jellyfin library tracks without false positives,
+ * supporting both embedded Track-ID tags and legacy files from previous app installs.
  */
 object OfflineFileVerifier {
 
@@ -482,20 +484,28 @@ object OfflineFileVerifier {
             return embeddedTrackId.equals(track.id, ignoreCase = true)
         }
 
-        // 3. Fallback verification for legacy files (e.g. from an earlier install before trackId tag):
-        // Require BOTH exact Music/Overtone/<Artist>/<Album>/<Track> path AND metadata match.
-        val expected = MediaStorePathBuilder.build(
-            artistName = track.artistName,
-            albumName = track.albumName,
-            title = track.title,
-            trackNumber = track.trackNumber,
-            discNumber = track.discNumber,
-            extension = file.extension.ifEmpty { "flac" },
-        )
-        if (!file.relativePath.equals(expected.relativePath, ignoreCase = true)) {
-            return false
+        // 3. Fallback verification for files without a track ID tag: require BOTH an exact
+        // Jellyfin-like <Artist>/<Album>/<Track> path AND metadata match. Both the new shared
+        // `Music/` root and the legacy `Music/Overtone/` root are accepted.
+        val expectedTargets = listOf(
+            MediaStorePathBuilder.ROOT_RELATIVE_PATH,
+            MediaStorePathBuilder.LEGACY_ROOT_RELATIVE_PATH,
+        ).map { root ->
+            MediaStorePathBuilder.build(
+                artistName = track.artistName,
+                albumName = track.albumName,
+                title = track.title,
+                trackNumber = track.trackNumber,
+                discNumber = track.discNumber,
+                extension = file.extension.ifEmpty { "flac" },
+                rootRelativePath = root,
+            )
         }
-        if (!file.baseDisplayName.equals(expected.displayName, ignoreCase = true)) {
+        val locationMatches = expectedTargets.any { expected ->
+            file.relativePath.equals(expected.relativePath, ignoreCase = true) &&
+                file.baseDisplayName.equals(expected.displayName, ignoreCase = true)
+        }
+        if (!locationMatches) {
             return false
         }
 

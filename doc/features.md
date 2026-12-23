@@ -120,12 +120,15 @@ A complete, code-verified overview of all features currently implemented in **Ov
 - **Hybrid MP3 Compression Pipeline:**
   1. Requests server-side MP3 transcoding from Jellyfin first and sniffs the audio header to verify real MP3 frames (rejecting error pages or non-MP3 payloads).
   2. Automatically falls back to downloading the original lossless file and transcoding **on-device** (`MediaCodec` PCM decode + `jump3r` CBR LAME MP3 encoder) if server transcoding fails or is unavailable.
-- **Public `Music/` Storage (`MediaStore`) & Tagging:**
-  - Writes files atomically (`IS_PENDING`) to `Music/Overtone/<Artist>/<Album>/<TrackNo> - <Title>.<ext>` (using `<DiscNo>-<TrackNo>` for multi-disc albums, with sanitized filenames).
-  - Embeds ID3v2.4 (MP3) / Vorbis Comment (FLAC) metadata, album artwork, Track ReplayGain, Jellyfin synced/plain lyrics (for full offline lyrics support), and verification tags (`MUSICPLAYER_TRACK_ID`, `MUSICPLAYER_QUALITY`, `MUSICPLAYER_AUDIO_SHA256`), while preserving existing FLAC Vorbis Comments (such as genre, album ReplayGain, precise release dates, and MusicBrainz IDs).
-- **Automatic Offline Folder Recognition & Deduplication:**
-  - Uses `READ_MEDIA_AUDIO` (Android 13+) / `READ_EXTERNAL_STORAGE` (Android 12) to auto-discover and adopt existing verified files in `Music/Overtone/` on sign-in, Home refresh, or manual verification across reinstalls or debug-to-release upgrades.
-  - Verifies identity via embedded Track ID (or strict path, `±3 s` duration, and tag checks for legacy files), reuses identical files via audio-payload SHA-256 on Scoped Storage conflicts, and cleans up ` (1)` duplicates via full-file SHA-256.
+- **Shared Jellyfin-Compatible `Music/` Storage (`MediaStore`) & Tagging:**
+  - Writes files atomically (`IS_PENDING`) directly to `Music/<Artist>/<Album>/<TrackNo> - <Title>.<ext>` (using `<DiscNo>-<TrackNo>` for multi-disc albums, with sanitized filenames), so other players and Jellyfin-style scanners can use the same library.
+  - Never overwrites an untagged user file with the same name: identical audio is reused, otherwise the app writes a non-destructive ` (Overtone)` copy.
+  - Embeds ID3v2.4 (MP3) / Vorbis Comment (FLAC) metadata, album artwork, Track ReplayGain, Jellyfin synced/plain lyrics (for full offline lyrics support), and verification tags (`OVERTONE_TRACK_ID`, `OVERTONE_QUALITY`, `OVERTONE_AUDIO_SHA256`), while preserving existing FLAC Vorbis Comments (such as genre, album ReplayGain, precise release dates, and MusicBrainz IDs).
+- **Local Library Import, Folder Recognition & Deduplication:**
+  - Uses `READ_MEDIA_AUDIO` (Android 13+) / `READ_EXTERNAL_STORAGE` (Android 12) to scan `Music/` (including legacy `Music/Overtone/`) on sign-in, Home refresh, or manual verification.
+  - Songs that exist locally but not on Jellyfin are imported into the library as **local-only tracks** with synthetic IDs, grouped into local albums/artists, playable over `content://`, and searchable.
+  - Files matching a Jellyfin track are adopted as local copies (strict path, `±3 s` duration, metadata, or embedded Track-ID checks) instead of creating duplicates.
+  - Reconcile only removes app-managed files from disk (verified by room ownership/embedded Overtone tags); adopted user files are detached from the app but never deleted.
 - **Reference-Counted Deletion & Storage Manager:** Tracks ownership across tracks, albums, and playlists so removing one playlist never deletes songs still downloaded via another album or playlist. **Settings → Downloads & Storage** displays total space used, lossless vs. MP3 breakdown, a full per-track download queue & file list (live status, errors, codec/bitrate, `Original` / `Server` / `On-device` badge, and per-track Cancel / Retry / Delete), **Verify files**, and **Clear all**.
 - **Downloaded Playlist Auto-Sync:** Per-playlist **Auto-Sync Downloads** toggle backed by a 6-hour periodic (plus reconnect and manual) WorkManager sync that downloads newly added tracks and reference-count prunes removed tracks automatically.
 - **Local-First Playback & Offline Mode:** Automatically plays verified local files whenever downloaded (even when online); manual **Offline Mode** toggle in Settings and Library top bar with offline banners and dimmed unavailable tracks.

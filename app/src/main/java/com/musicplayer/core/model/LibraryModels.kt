@@ -42,6 +42,11 @@ object GenresCodec {
     }
 }
 
+enum class TrackOrigin {
+    JELLYFIN,
+    LOCAL,
+}
+
 enum class InstantMixSeedKind {
     TRACK,
     ALBUM,
@@ -81,6 +86,7 @@ data class Track(
     val year: Int? = null,
     val premiereDate: Long? = null,
     val genres: List<String> = emptyList(),
+    val isLocalOnly: Boolean = false,
 ) {
     val resolvedArtists: List<TrackArtist>
         get() = if (artists.isNotEmpty()) {

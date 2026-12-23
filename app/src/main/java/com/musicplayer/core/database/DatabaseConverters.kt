@@ -5,6 +5,7 @@ import com.musicplayer.core.model.DownloadOwnerType
 import com.musicplayer.core.model.DownloadQualityMode
 import com.musicplayer.core.model.DownloadStatus
 import com.musicplayer.core.model.SyncActionType
+import com.musicplayer.core.model.TrackOrigin
 import com.musicplayer.core.model.TranscodeSource
 
 class DatabaseConverters {
@@ -38,4 +39,10 @@ class DatabaseConverters {
 
     @TypeConverter
     fun toSyncActionType(value: String): SyncActionType = SyncActionType.valueOf(value)
+
+    @TypeConverter
+    fun fromTrackOrigin(value: TrackOrigin): String = value.name
+
+    @TypeConverter
+    fun toTrackOrigin(value: String): TrackOrigin = TrackOrigin.valueOf(value)
 }

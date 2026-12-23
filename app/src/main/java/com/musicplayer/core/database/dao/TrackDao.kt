@@ -19,6 +19,9 @@ interface TrackDao {
     @Query("SELECT id FROM tracks")
     suspend fun getAllIds(): List<String>
 
+    @Query("SELECT id FROM tracks WHERE origin = 'LOCAL'")
+    suspend fun getLocalIds(): List<String>
+
     @Query("SELECT id FROM tracks WHERE isFavorite = 1")
     suspend fun getFavoriteIds(): List<String>
 
@@ -27,11 +30,15 @@ interface TrackDao {
 
     @Transaction
     suspend fun pruneStaleTracks(validIds: Set<String>, protectedIds: Set<String> = emptySet()) {
-        val staleIds = getAllIds().filterNot { it in validIds || it in protectedIds }
+        val localIds = getLocalIds().toSet()
+        val staleIds = getAllIds().filterNot { it in validIds || it in protectedIds || it in localIds }
         staleIds.chunked(500).forEach { chunk ->
             deleteByIds(chunk)
         }
     }
+
+    @Query("DELETE FROM tracks WHERE origin = 'LOCAL' AND id NOT IN (:seenIds)")
+    suspend fun pruneLocalTracks(seenIds: List<String>)
 
     @Query("SELECT * FROM tracks WHERE albumId = :albumId ORDER BY COALESCE(discNumber, 1) ASC, COALESCE(trackNumber, 0) ASC, title COLLATE NOCASE ASC")
     fun observeByAlbum(albumId: String): Flow<List<TrackEntity>>

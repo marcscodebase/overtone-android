@@ -20,6 +20,8 @@ class JellyfinArtworkUrlBuilder internal constructor(
         maxWidth: Int = CANONICAL_MAX_WIDTH,
     ): String? {
         if (itemId.isNullOrBlank()) return null
+        // Local-only media has synthetic IDs and no Jellyfin artwork; let Coil use the fallback.
+        if (itemId.startsWith("local:", ignoreCase = true)) return null
         val cleanBase = baseUrlProvider()?.trimEnd('/')
         if (cleanBase.isNullOrBlank()) return null
         return buildString(cleanBase.length + 72) {

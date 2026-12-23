@@ -37,7 +37,7 @@ import com.musicplayer.core.database.entity.TrackEntity
         PendingSyncActionEntity::class,
         LyricsCacheEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 @TypeConverters(DatabaseConverters::class)
@@ -99,6 +99,18 @@ abstract class MusicPlayerDatabase : RoomDatabase() {
                         PRIMARY KEY(`trackId`)
                     )
                     """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN origin TEXT NOT NULL DEFAULT 'JELLYFIN'")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN localUri TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE albums ADD COLUMN origin TEXT NOT NULL DEFAULT 'JELLYFIN'")
+                db.execSQL("ALTER TABLE artists ADD COLUMN origin TEXT NOT NULL DEFAULT 'JELLYFIN'")
+                db.execSQL(
+                    "ALTER TABLE download_records ADD COLUMN isAppManaged INTEGER NOT NULL DEFAULT 1",
                 )
             }
         }

@@ -25,6 +25,7 @@ import com.musicplayer.core.model.Track
 import com.musicplayer.core.network.JellyfinClientProvider
 import com.musicplayer.core.network.NetworkMonitor
 import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
+import com.musicplayer.data.local.MediaStoreReconciler
 import com.musicplayer.data.remote.JellyfinArtworkUrlBuilder
 import com.musicplayer.data.remote.JellyfinMappers
 import com.musicplayer.data.remote.JellyfinMappers.toDomain
@@ -127,6 +128,7 @@ class JellyfinLibraryRepository @Inject constructor(
     private val artistDao: ArtistDao,
     private val playlistDao: PlaylistDao,
     private val downloadDao: DownloadDao,
+    private val mediaStoreReconciler: MediaStoreReconciler,
     @param:Dispatcher(AppDispatcher.IO) private val ioDispatcher: CoroutineDispatcher,
 ) : LibraryRepository {
 
@@ -726,6 +728,18 @@ class JellyfinLibraryRepository @Inject constructor(
                 val now = System.currentTimeMillis()
                 _lastFullSyncTimeMs.value = now
                 lastQuickSyncAtMs = now
+
+                // Now that the catalog is authoritative, reconcile/shared-Music import can run
+                // safely without duplicating the whole library as local-only tracks.
+                mediaStoreReconciler.onLibrarySyncCompleted()
+                try {
+                    mediaStoreReconciler.reconcile(forceLocalScan = true)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    // Local import is best-effort; a failed scan must not fail the catalog sync.
+                }
+
                 AppResult.Success(Unit)
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -881,6 +895,21 @@ class JellyfinLibraryRepository @Inject constructor(
                     }
                 }
 
+                // Local-only files are not known to Jellyfin, so merge them into online results.
+                val localResults = searchLocal(trimmed, isOfflineFallback = false)
+                val knownTrackIds = tracks.mapTo(HashSet()) { it.id }
+                val knownAlbumIds = albums.mapTo(HashSet()) { it.id }
+                val knownArtistIds = artists.mapTo(HashSet()) { it.id }
+                tracks += localResults.tracks.filter {
+                    it.isLocalOnly && it.id !in knownTrackIds
+                }
+                albums += localResults.albums.filter {
+                    it.id.startsWith("local:") && it.id !in knownAlbumIds
+                }
+                artists += localResults.artists.filter {
+                    it.id.startsWith("local:") && it.id !in knownArtistIds
+                }
+
                 AppResult.Success(
                     SearchResults(
                         tracks = tracks,
@@ -1033,15 +1062,19 @@ class JellyfinLibraryRepository @Inject constructor(
         }
 
         if (reconcileUnfavorited) {
-            trackDao.getFavoriteIds().filterNot { it in remoteFavTrackIds }.forEach { id ->
-                trackDao.setFavorite(id, false)
-            }
-            albumDao.getFavoriteIds().filterNot { it in remoteFavAlbumIds }.forEach { id ->
-                albumDao.setFavorite(id, false)
-            }
-            artistDao.getFavoriteIds().filterNot { it in remoteFavArtistIds }.forEach { id ->
-                artistDao.setFavorite(id, false)
-            }
+            // Local-only favorites are never mirrored to Jellyfin and must stay untouched.
+            val localTrackIds = trackDao.getLocalIds().toSet()
+            val localAlbumIds = albumDao.getLocalIds().toSet()
+            val localArtistIds = artistDao.getLocalIds().toSet()
+            trackDao.getFavoriteIds()
+                .filterNot { it in remoteFavTrackIds || it in localTrackIds }
+                .forEach { id -> trackDao.setFavorite(id, false) }
+            albumDao.getFavoriteIds()
+                .filterNot { it in remoteFavAlbumIds || it in localAlbumIds }
+                .forEach { id -> albumDao.setFavorite(id, false) }
+            artistDao.getFavoriteIds()
+                .filterNot { it in remoteFavArtistIds || it in localArtistIds }
+                .forEach { id -> artistDao.setFavorite(id, false) }
         }
     }
 

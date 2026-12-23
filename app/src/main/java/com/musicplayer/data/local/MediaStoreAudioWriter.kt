@@ -1,10 +1,14 @@
 package com.musicplayer.data.local
 
+import android.Manifest
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import com.musicplayer.core.common.AppDispatcher
 import com.musicplayer.core.common.Dispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -19,6 +23,7 @@ data class PublishedMediaFile(
     val contentUri: String,
     val relativePath: String,
     val fileSizeBytes: Long,
+    val isAppManaged: Boolean = true,
 )
 
 @Singleton
@@ -35,26 +40,46 @@ class MediaStoreAudioWriter @Inject constructor(
         artist: String,
         album: String,
         durationMs: Long,
+        expectedTrackId: String? = null,
     ): PublishedMediaFile = withContext(ioDispatcher) {
-        // Check if an identical file already exists at the exact target path (e.g. from a previous install).
-        // If we cannot overwrite/delete it under Scoped Storage, verify its SHA-256 / audio payload
-        // checksum and reuse the existing file directly instead of creating a `(1)` duplicate!
-        val existingMatches = queryFilesAtTarget(target.relativePath, target.displayName)
+        // Now that files live in the shared Music/ tree, an existing file at the target path may
+        // belong to the user. Only replace files we can prove are Overtone-managed (embedded
+        // track-ID tag matching this track). Identical audio is reused; anything else gets a
+        // non-destructive "(Overtone)" suffix so the user's file is never overwritten.
+        val existingMatches = queryFilesAtTarget(
+            relativePath = target.relativePath,
+            displayName = target.displayName,
+            inspectTags = true,
+        )
+        var hasExternalCollision = false
         for (existing in existingMatches) {
-            val deleted = deleteByUri(existing.contentUri)
-            if (!deleted && matchesFileChecksum(sourceFile, target.extension, existing)) {
+            val embeddedTrackId = existing.inspectedTags.trackId?.trim()
+            val isManagedByThisTrack = !embeddedTrackId.isNullOrEmpty() &&
+                (expectedTrackId == null || embeddedTrackId.equals(expectedTrackId, ignoreCase = true))
+            if (matchesFileChecksum(sourceFile, target.extension, existing)) {
                 return@withContext PublishedMediaFile(
                     contentUri = existing.contentUri,
                     relativePath = existing.relativePath + existing.displayName,
                     fileSizeBytes = existing.sizeBytes.takeIf { it > 0L } ?: sourceFile.length(),
+                    isAppManaged = isManagedByThisTrack,
                 )
             }
+            if (isManagedByThisTrack && deleteByUri(existing.contentUri)) {
+                continue
+            }
+            hasExternalCollision = true
+        }
+
+        val finalTarget = if (hasExternalCollision) {
+            target.copy(displayName = uniqueDisplayName(target))
+        } else {
+            target
         }
 
         val values = ContentValues().apply {
-            put(MediaStore.Audio.Media.DISPLAY_NAME, target.displayName)
-            put(MediaStore.Audio.Media.MIME_TYPE, target.mimeType)
-            put(MediaStore.Audio.Media.RELATIVE_PATH, target.relativePath)
+            put(MediaStore.Audio.Media.DISPLAY_NAME, finalTarget.displayName)
+            put(MediaStore.Audio.Media.MIME_TYPE, finalTarget.mimeType)
+            put(MediaStore.Audio.Media.RELATIVE_PATH, finalTarget.relativePath)
             put(MediaStore.Audio.Media.TITLE, title)
             put(MediaStore.Audio.Media.ARTIST, artist)
             put(MediaStore.Audio.Media.ALBUM, album)
@@ -67,7 +92,7 @@ class MediaStoreAudioWriter @Inject constructor(
 
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val itemUri = resolver.insert(collection, values)
-            ?: throw IOException("Failed to create MediaStore entry for ${target.displayName}")
+            ?: throw IOException("Failed to create MediaStore entry for ${finalTarget.displayName}")
 
         try {
             val outputStream = resolver.openOutputStream(itemUri)
@@ -83,10 +108,15 @@ class MediaStoreAudioWriter @Inject constructor(
             }
             resolver.update(itemUri, publishValues, null, null)
 
+            // Read back what MediaStore actually assigned; providers may append " (1)" to avoid
+            // a name collision. Storing the real path keeps later scans from re-importing it.
+            val stored = queryFileByContentUri(itemUri)
             PublishedMediaFile(
                 contentUri = itemUri.toString(),
-                relativePath = target.relativePath + target.displayName,
+                relativePath = stored?.let { it.relativePath + it.displayName }
+                    ?: (finalTarget.relativePath + finalTarget.displayName),
                 fileSizeBytes = sourceFile.length(),
+                isAppManaged = true,
             )
         } catch (t: Throwable) {
             runCatching { resolver.delete(itemUri, null, null) }
@@ -94,12 +124,33 @@ class MediaStoreAudioWriter @Inject constructor(
         }
     }
 
-    suspend fun scanOfflineFolder(): List<ScannedMediaStoreAudio> = withContext(ioDispatcher) {
+    /**
+     * Scans the whole shared `Music/` tree (including legacy `Music/Overtone/`). Tags are not
+     * inspected here: MediaStore already exposes title/artist/album/duration/track number, which
+     * keeps reconcile cheap even for large libraries.
+     */
+    suspend fun scanMusicLibrary(): List<ScannedMediaStoreAudio> = withContext(ioDispatcher) {
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Audio.Media.IS_PENDING} = 0"
-        val args = arrayOf("${MediaStorePathBuilder.ROOT_RELATIVE_PATH}/%")
-        queryAudioFiles(collection, selection, args, inspectTags = true)
+        val selection = "(${MediaStore.Audio.Media.RELATIVE_PATH} = ? OR " +
+            "${MediaStore.Audio.Media.RELATIVE_PATH} = ? OR " +
+            "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?) AND " +
+            "${MediaStore.Audio.Media.IS_PENDING} = 0"
+        val args = arrayOf(
+            MediaStorePathBuilder.ROOT_RELATIVE_PATH,
+            "${MediaStorePathBuilder.ROOT_RELATIVE_PATH}/",
+            "${MediaStorePathBuilder.ROOT_RELATIVE_PATH}/%",
+        )
+        queryAudioFiles(collection, selection, args, inspectTags = false)
     }
+
+    suspend fun inspectTags(contentUri: String, extension: String): InspectedAudioTags =
+        withContext(ioDispatcher) {
+            runCatching {
+                resolver.openInputStream(Uri.parse(contentUri))?.use { stream ->
+                    AudioTagInspector.inspect(stream, extension)
+                }
+            }.getOrNull() ?: InspectedAudioTags()
+        }
 
     suspend fun findExistingAtTarget(
         relativePath: String,
@@ -114,6 +165,16 @@ class MediaStoreAudioWriter @Inject constructor(
                 AudioTagInspector.computeSha256(stream)
             }
         }.getOrNull()
+    }
+
+    fun hasAudioReadPermission(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(context, permission) ==
+            PackageManager.PERMISSION_GRANTED
     }
 
     suspend fun exists(contentUri: String?): Boolean = withContext(ioDispatcher) {
@@ -160,6 +221,7 @@ class MediaStoreAudioWriter @Inject constructor(
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DATE_MODIFIED,
+            MediaStore.Audio.Media.TRACK,
         )
 
         val results = mutableListOf<ScannedMediaStoreAudio>()
@@ -174,6 +236,7 @@ class MediaStoreAudioWriter @Inject constructor(
                 val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                 val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
                 val modCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
+                val trackCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
@@ -183,6 +246,14 @@ class MediaStoreAudioWriter @Inject constructor(
                     val size = cursor.getLong(sizeCol)
                     val duration = cursor.getLong(durationCol)
                     val ext = name.substringAfterLast('.', "")
+                    // MediaStore encodes multi-disc track numbers as disc * 1000 + track.
+                    val rawTrack = cursor.getInt(trackCol)
+                    val discNumber = if (rawTrack >= 1000) rawTrack / 1000 else null
+                    val trackNumber = when {
+                        rawTrack >= 1000 -> (rawTrack % 1000).takeIf { it > 0 }
+                        rawTrack > 0 -> rawTrack
+                        else -> null
+                    }
                     val tags = if (inspectTags && size > 0L) {
                         runCatching {
                             resolver.openInputStream(uri)?.use { stream ->
@@ -205,11 +276,37 @@ class MediaStoreAudioWriter @Inject constructor(
                         album = cursor.getString(albumCol),
                         dateModifiedSeconds = cursor.getLong(modCol),
                         inspectedTags = tags,
+                        trackNumber = trackNumber,
+                        discNumber = discNumber,
                     )
                 }
             }
         }
         return results
+    }
+
+    private fun queryFileByContentUri(contentUri: Uri): ScannedMediaStoreAudio? {
+        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val id = runCatching { ContentUris.parseId(contentUri) }.getOrNull() ?: return null
+        return queryAudioFiles(
+            collection = collection,
+            selection = "${MediaStore.Audio.Media._ID} = ?",
+            args = arrayOf(id.toString()),
+            inspectTags = false,
+        ).firstOrNull()
+    }
+
+    private fun uniqueDisplayName(target: MediaStoreTarget): String {
+        val dot = target.displayName.lastIndexOf('.')
+        val base = if (dot > 0) target.displayName.substring(0, dot) else target.displayName
+        val ext = if (dot > 0) target.displayName.substring(dot) else ""
+        var candidate = "$base (Overtone)$ext"
+        var suffix = 2
+        while (queryFilesAtTarget(target.relativePath, candidate).isNotEmpty()) {
+            candidate = "$base (Overtone $suffix)$ext"
+            suffix++
+        }
+        return candidate
     }
 
     private fun matchesFileChecksum(

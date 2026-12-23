@@ -19,6 +19,12 @@ interface ArtistDao {
     @Query("SELECT * FROM artists WHERE id = :artistId")
     fun observeById(artistId: String): Flow<ArtistEntity?>
 
+    @Query("SELECT * FROM artists WHERE id = :artistId")
+    suspend fun getById(artistId: String): ArtistEntity?
+
+    @Query("SELECT * FROM artists WHERE id IN (:artistIds)")
+    suspend fun getByIds(artistIds: List<String>): List<ArtistEntity>
+
     @Upsert
     suspend fun upsertAll(artists: List<ArtistEntity>)
 
@@ -33,11 +39,18 @@ interface ArtistDao {
 
     @Transaction
     suspend fun pruneStaleArtists(validIds: Set<String>) {
-        val staleIds = getAllIds().filterNot { it in validIds }
+        val localIds = getLocalIds().toSet()
+        val staleIds = getAllIds().filterNot { it in validIds || it in localIds }
         staleIds.chunked(500).forEach { chunk ->
             deleteByIds(chunk)
         }
     }
+
+    @Query("SELECT id FROM artists WHERE origin = 'LOCAL'")
+    suspend fun getLocalIds(): List<String>
+
+    @Query("DELETE FROM artists WHERE origin = 'LOCAL' AND id NOT IN (:seenIds)")
+    suspend fun pruneLocalArtists(seenIds: List<String>)
 
     @Query("DELETE FROM artists")
     suspend fun clearAll()

@@ -112,8 +112,18 @@ class StorageManagerViewModel @Inject constructor(
     fun onReconcile() {
         viewModelScope.launch {
             isBusy.value = true
-            val result = downloadRepository.reconcileDownloads()
+            val result = downloadRepository.reconcileDownloads(forceLocalScan = true)
             val parts = buildList {
+                if (result.importedLocalCount > 0) {
+                    add(
+                        "imported ${result.importedLocalCount} local song${if (result.importedLocalCount == 1) "" else "s"}",
+                    )
+                }
+                if (result.removedLocalCount > 0) {
+                    add(
+                        "removed ${result.removedLocalCount} local entr${if (result.removedLocalCount == 1) "y" else "ies"}",
+                    )
+                }
                 if (result.adoptedExistingCount > 0) {
                     add(
                         "Found ${result.adoptedExistingCount} existing file${if (result.adoptedExistingCount == 1) "" else "s"}",
@@ -133,7 +143,7 @@ class StorageManagerViewModel @Inject constructor(
             statusMessage.value = if (parts.isNotEmpty()) {
                 parts.joinToString(", ") + "."
             } else {
-                "All downloaded files verified in Music/Overtone/."
+                "All files verified in Music/."
             }
             isBusy.value = false
         }

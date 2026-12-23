@@ -47,7 +47,7 @@ class StreamUrlResolver @Inject constructor(
         val isOffline = prefs.offlineModeEnabled || !netState.isConnected
 
         val localRecord = downloadDao.getByTrackId(track.id)
-        val localSource = localRecord?.toValidLocalSource()
+        val localSource = localRecord?.toValidLocalSource() ?: track.directLocalSource()
 
         // Offline or preferring local (AUTO/LOCAL): immediately use local copy if downloaded
         if (localSource != null &&
@@ -118,6 +118,7 @@ class StreamUrlResolver @Inject constructor(
         val resolved = LinkedHashMap<String, ResolvedAudioSource>(tracks.size)
         for (track in tracks) {
             val localSource = completedDownloadsById[track.id]?.toValidLocalSource()
+                ?: track.directLocalSource()
             val source = resolveSingleFromSnapshot(
                 track = track,
                 localSource = localSource,
@@ -190,6 +191,13 @@ class StreamUrlResolver @Inject constructor(
             isLocal = true,
             transcodedBitrateKbps = if (qualityMode == DownloadQualityMode.MP3) bitrateKbps else null,
         )
+    }
+
+    /** Local-only tracks import straight from the MediaStore URI stored on the track row. */
+    private fun Track.directLocalSource(): ResolvedAudioSource? {
+        val uri = localUri
+        if (!isLocalOnly || uri.isNullOrBlank()) return null
+        return ResolvedAudioSource(uri = uri, isLocal = true)
     }
 
     companion object {

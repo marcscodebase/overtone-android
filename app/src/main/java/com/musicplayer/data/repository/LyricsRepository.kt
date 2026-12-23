@@ -4,8 +4,10 @@ import com.musicplayer.core.common.AppDispatcher
 import com.musicplayer.core.common.Dispatcher
 import com.musicplayer.core.database.dao.DownloadDao
 import com.musicplayer.core.database.dao.LyricsCacheDao
+import com.musicplayer.core.database.dao.TrackDao
 import com.musicplayer.core.database.entity.LyricsCacheEntity
 import com.musicplayer.core.model.DownloadStatus
+import com.musicplayer.core.model.TrackOrigin
 import com.musicplayer.core.model.LyricLine
 import com.musicplayer.core.model.LyricsParser
 import com.musicplayer.core.model.LyricsSource
@@ -80,6 +82,7 @@ class JellyfinLyricsRepository @Inject constructor(
     private val clientProvider: JellyfinClientProvider,
     private val offlineStateProvider: OfflineStateProvider,
     private val downloadDao: DownloadDao,
+    private val trackDao: TrackDao,
     private val lyricsCacheDao: LyricsCacheDao,
     private val embeddedLyricsReader: EmbeddedLyricsReader,
     @param:PlaybackOkHttpClient private val okHttpClient: OkHttpClient,
@@ -126,8 +129,9 @@ class JellyfinLyricsRepository @Inject constructor(
             }
         }
 
-        // 1. Prefer Jellyfin Lyrics API when online
-        val fromRemote = if (!isOffline) {
+        // 1. Prefer Jellyfin Lyrics API when online. Local-only tracks have no server item.
+        val isLocalOnly = trackDao.getById(trackId)?.origin == TrackOrigin.LOCAL
+        val fromRemote = if (!isOffline && !isLocalOnly) {
             fetchFromJellyfin(trackId)
         } else {
             null
@@ -197,11 +201,13 @@ class JellyfinLyricsRepository @Inject constructor(
     }
 
     private suspend fun fetchFromLocalFile(trackId: String): TrackLyrics? {
-        val record = downloadDao.getByTrackId(trackId) ?: return null
-        if (record.status != DownloadStatus.COMPLETED || record.mediaStoreUri.isNullOrBlank()) {
-            return null
-        }
-        return embeddedLyricsReader.readFromContentUri(record.mediaStoreUri)
+        val record = downloadDao.getByTrackId(trackId)
+        val contentUri = when {
+            record?.status == DownloadStatus.COMPLETED &&
+                !record.mediaStoreUri.isNullOrBlank() -> record.mediaStoreUri
+            else -> trackDao.getById(trackId)?.localUri
+        } ?: return null
+        return embeddedLyricsReader.readFromContentUri(contentUri)
     }
 
     companion object {

@@ -219,8 +219,9 @@ private fun TrackRowContent(
     val fastScrollPadding = LocalFastScrollerSafePadding.current
     val hasAlbumLink = onGoToAlbum != null && !track.albumId.isNullOrBlank()
     val hasArtistLink = onGoToArtist != null && track.resolvedArtists.isNotEmpty()
+    val showDownloadAction = onToggleDownload != null && !track.isLocalOnly
     val hasMenu = onAddToQueue != null ||
-        onAddToPlaylist != null || onToggleDownload != null ||
+        onAddToPlaylist != null || showDownloadAction ||
         hasAlbumLink || hasArtistLink ||
         (extraMenuActionLabel != null && onExtraMenuAction != null)
 
@@ -393,7 +394,7 @@ private fun TrackRowContent(
                             },
                         )
                     }
-                    if (onToggleDownload != null) {
+                    if (showDownloadAction) {
                         DropdownMenuItem(
                             text = {
                                 Text(

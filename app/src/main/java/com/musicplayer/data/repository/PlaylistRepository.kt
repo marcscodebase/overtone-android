@@ -6,6 +6,7 @@ import com.musicplayer.core.common.AppResult
 import com.musicplayer.core.common.Dispatcher
 import com.musicplayer.core.database.dao.DownloadDao
 import com.musicplayer.core.database.dao.PlaylistDao
+import com.musicplayer.core.database.dao.TrackDao
 import com.musicplayer.core.database.entity.PlaylistEntity
 import com.musicplayer.core.database.entity.PlaylistTrackCrossRef
 import com.musicplayer.core.datastore.AuthSessionStore
@@ -14,6 +15,7 @@ import com.musicplayer.core.model.DownloadOwnerType
 import com.musicplayer.core.model.Playlist
 import com.musicplayer.core.model.PlaylistFolderCodec
 import com.musicplayer.core.model.PlaylistTrackEntry
+import com.musicplayer.core.model.TrackOrigin
 import com.musicplayer.core.network.JellyfinClientProvider
 import com.musicplayer.core.network.NetworkMonitor
 import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
@@ -100,6 +102,7 @@ class JellyfinPlaylistRepository @Inject constructor(
     private val playlistSyncScheduler: PlaylistSyncScheduler,
     private val playlistDao: PlaylistDao,
     private val downloadDao: DownloadDao,
+    private val trackDao: TrackDao,
     private val artworkUrlBuilder: JellyfinArtworkUrlBuilder,
     @param:Dispatcher(AppDispatcher.IO) private val ioDispatcher: CoroutineDispatcher,
 ) : PlaylistRepository {
@@ -142,9 +145,19 @@ class JellyfinPlaylistRepository @Inject constructor(
         val userUuid = parseUuid(session.userId)
             ?: return@withContext AppResult.Error(AppError.Unauthorized("Invalid user session"))
 
+        val localInitialIds = trackDao.getByIds(initialTrackIds)
+            .filter { it.origin == TrackOrigin.LOCAL }
+            .mapTo(HashSet()) { it.id }
+        val addableInitialIds = initialTrackIds.filterNot { it in localInitialIds }
+        if (initialTrackIds.isNotEmpty() && addableInitialIds.isEmpty()) {
+            return@withContext AppResult.Error(
+                AppError.Validation("Local-only songs cannot be added to Jellyfin playlists"),
+            )
+        }
+
         runPlaylistCall {
             val api = clientProvider.getClient()
-            val trackUuids = initialTrackIds.mapNotNull(::parseUuid)
+            val trackUuids = addableInitialIds.mapNotNull(::parseUuid)
             val result = api.playlistsApi.createPlaylist(
                 data = CreatePlaylistDto(
                     name = remoteName,
@@ -354,12 +367,22 @@ class JellyfinPlaylistRepository @Inject constructor(
     ): AppResult<Unit> = withContext(ioDispatcher) {
         val playlistUuid = parseUuid(playlistId)
             ?: return@withContext AppResult.Error(AppError.Validation("Invalid playlist ID"))
-        val trackUuids = trackIds.mapNotNull(::parseUuid)
+        // Jellyfin playlists can only reference server items; local-only songs have no remote ID.
+        val localTrackIds = trackDao.getByIds(trackIds)
+            .filter { it.origin == TrackOrigin.LOCAL }
+            .mapTo(HashSet()) { it.id }
+        val addableTrackIds = trackIds.filterNot { it in localTrackIds }
+        if (addableTrackIds.isEmpty()) {
+            return@withContext AppResult.Error(
+                AppError.Validation("Local-only songs cannot be added to Jellyfin playlists"),
+            )
+        }
+        val trackUuids = addableTrackIds.mapNotNull(::parseUuid)
         if (trackUuids.isEmpty()) return@withContext AppResult.Success(Unit)
 
         val currentRefs = playlistDao.getTrackRefsSnapshot(playlistId)
         val basePos = currentRefs.size
-        val localAppended = trackIds.mapIndexed { idx, trackId ->
+        val localAppended = addableTrackIds.mapIndexed { idx, trackId ->
             PlaylistTrackCrossRef(
                 playlistId = playlistId,
                 trackId = trackId,
@@ -372,7 +395,7 @@ class JellyfinPlaylistRepository @Inject constructor(
         val payload = PlaylistMutationPayload(
             operation = PlaylistMutationPayload.OP_ADD_TRACKS,
             playlistId = playlistId,
-            trackIds = trackIds,
+            trackIds = addableTrackIds,
         )
         if (isOffline()) {
             syncRepository.enqueuePlaylistMutation(payload)

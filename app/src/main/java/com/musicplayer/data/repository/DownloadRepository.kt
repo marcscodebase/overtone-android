@@ -139,7 +139,7 @@ interface DownloadRepository {
     suspend fun retryTrackDownload(trackId: String)
     suspend fun cancelTrackDownload(trackId: String)
     suspend fun clearAllDownloads(): Int
-    suspend fun reconcileDownloads(): ReconcileResult
+    suspend fun reconcileDownloads(forceLocalScan: Boolean = false): ReconcileResult
 }
 
 @Singleton
@@ -214,6 +214,9 @@ class JellyfinDownloadRepository @Inject constructor(
         qualityOverride: DownloadQuality?,
     ) {
         withContext(ioDispatcher) {
+            if (trackDao.getById(trackId)?.origin == com.musicplayer.core.model.TrackOrigin.LOCAL) {
+                return@withContext
+            }
             val prefs = preferencesDataStore.userPreferences.first()
             val quality = qualityOverride ?: prefs.defaultDownloadQuality
             downloadDao.upsertRef(
@@ -237,6 +240,7 @@ class JellyfinDownloadRepository @Inject constructor(
         qualityOverride: DownloadQuality?,
     ): Int = withContext(ioDispatcher) {
         val tracks = trackDao.getByAlbum(albumId)
+            .filterNot { it.origin == com.musicplayer.core.model.TrackOrigin.LOCAL }
         if (tracks.isEmpty()) return@withContext 0
 
         val prefs = preferencesDataStore.userPreferences.first()
@@ -270,7 +274,11 @@ class JellyfinDownloadRepository @Inject constructor(
         qualityOverride: DownloadQuality?,
     ): Int = withContext(ioDispatcher) {
         val refs = playlistDao.getTrackRefsSnapshot(playlistId)
-        val trackIds = refs.map { it.trackId }.distinct()
+        val candidateIds = refs.map { it.trackId }.distinct()
+        val localIds = trackDao.getByIds(candidateIds)
+            .filter { it.origin == com.musicplayer.core.model.TrackOrigin.LOCAL }
+            .mapTo(HashSet()) { it.id }
+        val trackIds = candidateIds.filterNot { it in localIds }
         if (trackIds.isEmpty()) return@withContext 0
 
         val prefs = preferencesDataStore.userPreferences.first()
@@ -386,6 +394,9 @@ class JellyfinDownloadRepository @Inject constructor(
 
     override suspend fun retryTrackDownload(trackId: String) {
         withContext(ioDispatcher) {
+            if (trackDao.getById(trackId)?.origin == com.musicplayer.core.model.TrackOrigin.LOCAL) {
+                return@withContext
+            }
             val existing = downloadDao.getByTrackId(trackId)
             val prefs = preferencesDataStore.userPreferences.first()
             val quality = if (existing != null) {
@@ -418,7 +429,7 @@ class JellyfinDownloadRepository @Inject constructor(
         workManager.cancelUniqueWork(DownloadWorker.uniqueWorkName(trackId))
         val record = downloadDao.getByTrackId(trackId)
         if (record != null && record.status != DownloadStatus.COMPLETED) {
-            mediaStoreAudioWriter.delete(record.mediaStoreUri)
+            deleteFileIfManaged(record)
             downloadDao.deleteAllRefsForTrack(trackId)
             downloadDao.deleteRecord(trackId)
         }
@@ -427,15 +438,16 @@ class JellyfinDownloadRepository @Inject constructor(
     override suspend fun clearAllDownloads(): Int = withContext(ioDispatcher) {
         workManager.cancelAllWorkByTag(DownloadWorker.TAG_DOWNLOAD)
         val records = downloadDao.getAllRecordsSnapshot()
-        records.forEach { record ->
-            mediaStoreAudioWriter.delete(record.mediaStoreUri)
+        val removedManagedFiles = records.count { record ->
+            deleteFileIfManaged(record)
         }
         downloadDao.deleteAllRefs()
         downloadDao.deleteAllRecords()
-        records.size
+        removedManagedFiles
     }
 
-    override suspend fun reconcileDownloads(): ReconcileResult = mediaStoreReconciler.reconcile()
+    override suspend fun reconcileDownloads(forceLocalScan: Boolean): ReconcileResult =
+        mediaStoreReconciler.reconcile(forceLocalScan = forceLocalScan)
 
     private suspend fun removeOwnerDownloads(
         ownerType: DownloadOwnerType,
@@ -453,9 +465,18 @@ class JellyfinDownloadRepository @Inject constructor(
         workManager.cancelUniqueWork(DownloadWorker.uniqueWorkName(trackId))
         val record = downloadDao.getByTrackId(trackId)
         if (record != null) {
-            mediaStoreAudioWriter.delete(record.mediaStoreUri)
+            deleteFileIfManaged(record)
             downloadDao.deleteRecord(trackId)
         }
+    }
+
+    /**
+     * Deletes the physical file only when Overtone created it. Adopted user files are kept on
+     * disk and merely detached from the app-owned download record.
+     */
+    private suspend fun deleteFileIfManaged(record: DownloadRecordEntity): Boolean {
+        if (!record.isAppManaged) return false
+        return mediaStoreAudioWriter.delete(record.mediaStoreUri)
     }
 
     private suspend fun enqueueTrackDownload(
@@ -464,6 +485,10 @@ class JellyfinDownloadRepository @Inject constructor(
         wifiOnly: Boolean,
         replaceIfDifferentQuality: Boolean,
     ): Boolean {
+        if (trackDao.getById(trackId)?.origin == com.musicplayer.core.model.TrackOrigin.LOCAL) {
+            return false
+        }
+
         val existing = downloadDao.getByTrackId(trackId)
         val alreadyMatchesQuality = existing != null &&
             existing.status == DownloadStatus.COMPLETED &&
@@ -494,6 +519,7 @@ class JellyfinDownloadRepository @Inject constructor(
                 bitrateKbps = if (quality.mode == DownloadQualityMode.MP3) quality.mp3Bitrate.kbps else null,
                 fileSizeBytes = existing?.fileSizeBytes ?: 0L,
                 errorMessage = null,
+                isAppManaged = existing?.isAppManaged ?: true,
             ),
         )
 

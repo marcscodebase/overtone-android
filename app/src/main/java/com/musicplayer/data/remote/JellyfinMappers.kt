@@ -14,6 +14,7 @@ import com.musicplayer.core.model.PlaylistFolderCodec
 import com.musicplayer.core.model.Track
 import com.musicplayer.core.model.TrackArtist
 import com.musicplayer.core.model.TrackArtistsCodec
+import com.musicplayer.core.model.TrackOrigin
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.ImageType
 import org.jellyfin.sdk.model.api.MediaStreamType
@@ -141,8 +142,14 @@ object JellyfinMappers {
         artworkUrl: String?,
         downloadRecord: DownloadRecordEntity? = null,
     ): Track {
+        val isLocalOnly = origin == TrackOrigin.LOCAL
         val isCompletedLocal = downloadRecord?.status == DownloadStatus.COMPLETED &&
             !downloadRecord.mediaStoreUri.isNullOrBlank()
+        val effectiveLocalUri = when {
+            isLocalOnly -> localUri
+            isCompletedLocal -> downloadRecord.mediaStoreUri
+            else -> null
+        }
         return Track(
             id = id,
             title = title,
@@ -164,11 +171,12 @@ object JellyfinMappers {
             lastPlayedAt = lastPlayedAt,
             hasLyrics = hasLyrics,
             artworkUrl = artworkUrl,
-            isDownloaded = isCompletedLocal,
-            localUri = if (isCompletedLocal) downloadRecord.mediaStoreUri else null,
+            isDownloaded = isLocalOnly || isCompletedLocal,
+            localUri = effectiveLocalUri,
             year = year,
             premiereDate = premiereDate,
             genres = GenresCodec.decode(genresJson),
+            isLocalOnly = isLocalOnly,
         )
     }
 
