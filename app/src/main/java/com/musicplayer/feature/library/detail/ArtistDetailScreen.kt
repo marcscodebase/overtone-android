@@ -178,7 +178,7 @@ fun ArtistDetailScreen(
                     )
                 }
 
-                if (state.favoriteTracks.isNotEmpty()) {
+                if (state.favoriteTracks.isNotEmpty() && artist?.isLocalOnly != true) {
                     item(key = "artist_liked_songs_row") {
                         ArtistLikedSongsRow(
                             likedCount = state.favoriteTracks.size,

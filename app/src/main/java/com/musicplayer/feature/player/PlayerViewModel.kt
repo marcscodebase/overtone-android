@@ -10,7 +10,6 @@ import com.musicplayer.core.model.Track
 import com.musicplayer.core.network.OfflineStateProvider
 import com.musicplayer.data.repository.LibraryRepository
 import com.musicplayer.data.repository.LyricsRepository
-import com.musicplayer.data.repository.SyncRepository
 import com.musicplayer.player.PlaybackController
 import com.musicplayer.player.PlaybackState
 import com.musicplayer.player.engine.AudioOutputMonitor
@@ -33,7 +32,6 @@ import javax.inject.Inject
 class PlayerViewModel @Inject constructor(
     private val playbackController: PlaybackController,
     private val libraryRepository: LibraryRepository,
-    private val syncRepository: SyncRepository,
     private val lyricsRepository: LyricsRepository,
     private val audioOutputMonitor: AudioOutputMonitor,
     usbBitPerfectController: UsbBitPerfectController,
@@ -171,16 +169,6 @@ class PlayerViewModel @Inject constructor(
     fun onSetBitPerfectUsbAudio(enabled: Boolean) {
         viewModelScope.launch {
             preferencesDataStore.setBitPerfectUsbAudio(enabled)
-        }
-    }
-
-    fun onToggleCurrentTrackFavorite() {
-        val current = playbackState.value.currentTrack ?: return
-        if (current.isLocalOnly) return
-        val target = !current.isFavorite
-        playbackController.updateTrackFavorite(current.id, target)
-        viewModelScope.launch {
-            syncRepository.setTrackFavorite(current.id, target)
         }
     }
 }

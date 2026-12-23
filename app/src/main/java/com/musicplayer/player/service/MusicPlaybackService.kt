@@ -31,6 +31,7 @@ import com.musicplayer.R
 import com.musicplayer.core.database.dao.TrackDao
 import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.AudioOutputType
+import com.musicplayer.core.model.LocalMediaId
 import com.musicplayer.core.model.ReplayGainMode
 import com.musicplayer.core.network.NetworkMonitor
 import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
@@ -180,13 +181,13 @@ class MusicPlaybackService : MediaLibraryService() {
         player.addListener(
             object : Player.Listener {
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    currentMediaId.value = mediaItem?.mediaId
+                    updateCurrentMediaId(mediaItem?.mediaId)
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     val id = player.currentMediaItem?.mediaId
                     if (id != null && currentMediaId.value != id) {
-                        currentMediaId.value = id
+                        updateCurrentMediaId(id)
                     }
                     if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
                         usbBitPerfectController.clear()
@@ -333,12 +334,19 @@ class MusicPlaybackService : MediaLibraryService() {
         }
     }
 
+    private fun updateCurrentMediaId(id: String?) {
+        currentMediaId.value = id
+        // Set immediately from the synthetic ID so there is no window where a newly started
+        // local-only track still shows the previous track's favorite affordance.
+        currentTrackIsLocalOnly.value = LocalMediaId.isLocalTrackId(id)
+    }
+
     private fun toggleCurrentTrackFavorite() {
         val trackId = exoPlayer?.currentMediaItem?.mediaId
             ?: currentMediaId.value
             ?: return
         // Local-only songs are not Jellyfin favorites and must never be reported as saved.
-        if (currentTrackIsLocalOnly.value) return
+        if (currentTrackIsLocalOnly.value || LocalMediaId.isLocalTrackId(trackId)) return
         val targetFavorite = !currentTrackIsFavorite.value
         currentTrackIsFavorite.value = targetFavorite
         mediaLibrarySession?.setMediaButtonPreferences(
@@ -351,7 +359,7 @@ class MusicPlaybackService : MediaLibraryService() {
     }
 
     private fun favoriteButtonPreferences(): List<CommandButton> =
-        if (currentTrackIsLocalOnly.value) {
+        if (currentTrackIsLocalOnly.value || LocalMediaId.isLocalTrackId(currentMediaId.value)) {
             emptyList()
         } else {
             listOf(buildFavoriteCommandButton(currentTrackIsFavorite.value))

@@ -47,6 +47,13 @@ enum class TrackOrigin {
     LOCAL,
 }
 
+object LocalMediaId {
+    const val TRACK_PREFIX = "local:track:"
+
+    fun isLocalTrackId(id: String?): Boolean =
+        id?.startsWith(TRACK_PREFIX, ignoreCase = true) == true
+}
+
 enum class InstantMixSeedKind {
     TRACK,
     ALBUM,

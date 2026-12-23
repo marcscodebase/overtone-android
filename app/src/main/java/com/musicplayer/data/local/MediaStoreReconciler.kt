@@ -16,6 +16,7 @@ import com.musicplayer.core.database.entity.TrackEntity
 import com.musicplayer.core.model.DownloadOwnerType
 import com.musicplayer.core.model.DownloadQualityMode
 import com.musicplayer.core.model.DownloadStatus
+import com.musicplayer.core.model.LocalMediaId
 import com.musicplayer.core.model.TranscodeSource
 import com.musicplayer.core.model.TrackOrigin
 import kotlinx.coroutines.CoroutineDispatcher
@@ -493,7 +494,7 @@ class MediaStoreReconciler @Inject constructor(
     private fun normalizeUri(uri: String): String = uri.trim().lowercase(Locale.US)
 
     private fun localTrackId(file: ScannedMediaStoreAudio): String =
-        "local:track:" + sha256Hex(
+        LocalMediaId.TRACK_PREFIX + sha256Hex(
             "${file.relativePath.lowercase(Locale.US)}|${file.displayName.lowercase(Locale.US)}",
         ).take(32)
 
