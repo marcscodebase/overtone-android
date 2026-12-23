@@ -192,6 +192,7 @@ object JellyfinMappers {
         artworkUrl = artworkUrl,
         premiereDate = premiereDate,
         genres = GenresCodec.decode(genresJson),
+        isLocalOnly = origin == TrackOrigin.LOCAL,
     )
 
     fun ArtistEntity.toDomain(artworkUrl: String?): Artist = Artist(
@@ -200,6 +201,7 @@ object JellyfinMappers {
         albumCount = albumCount,
         isFavorite = isFavorite,
         artworkUrl = artworkUrl,
+        isLocalOnly = origin == TrackOrigin.LOCAL,
     )
 
     fun PlaylistEntity.toDomain(artworkUrl: String?): Playlist = Playlist(

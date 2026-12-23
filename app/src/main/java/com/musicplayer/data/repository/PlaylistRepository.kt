@@ -149,7 +149,7 @@ class JellyfinPlaylistRepository @Inject constructor(
             .filter { it.origin == TrackOrigin.LOCAL }
             .mapTo(HashSet()) { it.id }
         val addableInitialIds = initialTrackIds.filterNot { it in localInitialIds }
-        if (initialTrackIds.isNotEmpty() && addableInitialIds.isEmpty()) {
+        if (localInitialIds.isNotEmpty()) {
             return@withContext AppResult.Error(
                 AppError.Validation("Local-only songs cannot be added to Jellyfin playlists"),
             )
@@ -372,7 +372,7 @@ class JellyfinPlaylistRepository @Inject constructor(
             .filter { it.origin == TrackOrigin.LOCAL }
             .mapTo(HashSet()) { it.id }
         val addableTrackIds = trackIds.filterNot { it in localTrackIds }
-        if (addableTrackIds.isEmpty()) {
+        if (localTrackIds.isNotEmpty()) {
             return@withContext AppResult.Error(
                 AppError.Validation("Local-only songs cannot be added to Jellyfin playlists"),
             )

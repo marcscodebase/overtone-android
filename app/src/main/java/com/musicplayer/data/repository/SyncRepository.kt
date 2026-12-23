@@ -217,25 +217,34 @@ class JellyfinSyncRepository @Inject constructor(
 
     override suspend fun setTrackFavorite(trackId: String, isFavorite: Boolean): AppResult<Unit> =
         withContext(ioDispatcher) {
-            val isLocal = trackDao.getById(trackId)?.origin == TrackOrigin.LOCAL
+            if (trackDao.getById(trackId)?.origin == TrackOrigin.LOCAL) {
+                return@withContext AppResult.Error(
+                    AppError.Validation("Local-only songs cannot be favorited on Jellyfin"),
+                )
+            }
             trackDao.setFavorite(trackId, isFavorite)
-            if (isLocal) return@withContext AppResult.Success(Unit)
             syncFavoriteRemotely(itemId = trackId, isFavorite = isFavorite)
         }
 
     override suspend fun setAlbumFavorite(albumId: String, isFavorite: Boolean): AppResult<Unit> =
         withContext(ioDispatcher) {
-            val isLocal = albumDao.getById(albumId)?.origin == TrackOrigin.LOCAL
+            if (albumDao.getById(albumId)?.origin == TrackOrigin.LOCAL) {
+                return@withContext AppResult.Error(
+                    AppError.Validation("Local-only albums cannot be favorited on Jellyfin"),
+                )
+            }
             albumDao.setFavorite(albumId, isFavorite)
-            if (isLocal) return@withContext AppResult.Success(Unit)
             syncFavoriteRemotely(itemId = albumId, isFavorite = isFavorite)
         }
 
     override suspend fun setArtistFavorite(artistId: String, isFavorite: Boolean): AppResult<Unit> =
         withContext(ioDispatcher) {
-            val isLocal = artistDao.getById(artistId)?.origin == TrackOrigin.LOCAL
+            if (artistDao.getById(artistId)?.origin == TrackOrigin.LOCAL) {
+                return@withContext AppResult.Error(
+                    AppError.Validation("Local-only artists cannot be favorited on Jellyfin"),
+                )
+            }
             artistDao.setFavorite(artistId, isFavorite)
-            if (isLocal) return@withContext AppResult.Success(Unit)
             syncFavoriteRemotely(itemId = artistId, isFavorite = isFavorite)
         }
 

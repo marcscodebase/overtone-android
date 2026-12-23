@@ -134,10 +134,12 @@ fun ArtistDetailScreen(
                 },
                 actions = {
                     state.artist?.let { artist ->
-                        AnimatedFavoriteIconButton(
-                            isFavorite = artist.isFavorite,
-                            onClick = onToggleArtistFavorite,
-                        )
+                        if (!artist.isLocalOnly) {
+                            AnimatedFavoriteIconButton(
+                                isFavorite = artist.isFavorite,
+                                onClick = onToggleArtistFavorite,
+                            )
+                        }
                     }
                 },
             )

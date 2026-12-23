@@ -381,6 +381,8 @@ class MediaStoreReconciler @Inject constructor(
             codec = metadata.extension,
             origin = TrackOrigin.LOCAL,
             localUri = file.contentUri,
+            // Favorites are Jellyfin-synced; local-only tracks have no server favorite state.
+            isFavorite = false,
         )
     }
 
@@ -420,7 +422,7 @@ class MediaStoreReconciler @Inject constructor(
         val existing = albumDao.getByIds(albums.map { it.id }).associateBy { it.id }
         return albums.map { album ->
             val current = existing[album.id] ?: return@map album
-            album.copy(isFavorite = current.isFavorite, dateAdded = current.dateAdded)
+            album.copy(isFavorite = false, dateAdded = current.dateAdded)
         }
     }
 
@@ -429,7 +431,7 @@ class MediaStoreReconciler @Inject constructor(
         val existing = artistDao.getByIds(artists.map { it.id }).associateBy { it.id }
         return artists.map { artist ->
             val current = existing[artist.id] ?: return@map artist
-            artist.copy(isFavorite = current.isFavorite)
+            artist.copy(isFavorite = false)
         }
     }
 

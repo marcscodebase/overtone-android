@@ -58,10 +58,16 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE artistId = :artistId OR artistsJson LIKE '%' || :artistId || '%'")
     suspend fun getByArtist(artistId: String): List<TrackEntity>
 
-    @Query("SELECT * FROM tracks WHERE isFavorite = 1 ORDER BY title COLLATE NOCASE ASC")
+    @Query(
+        "SELECT * FROM tracks WHERE isFavorite = 1 AND origin <> 'LOCAL' " +
+            "ORDER BY title COLLATE NOCASE ASC",
+    )
     fun observeFavorites(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE isFavorite = 1 ORDER BY title COLLATE NOCASE ASC")
+    @Query(
+        "SELECT * FROM tracks WHERE isFavorite = 1 AND origin <> 'LOCAL' " +
+            "ORDER BY title COLLATE NOCASE ASC",
+    )
     suspend fun getFavoritesSnapshot(): List<TrackEntity>
 
     @Query(
@@ -81,6 +87,11 @@ interface TrackDao {
 
     @Query("SELECT isFavorite FROM tracks WHERE id = :trackId")
     fun observeIsFavorite(trackId: String): Flow<Boolean?>
+
+    @Query(
+        "SELECT CASE WHEN origin = 'LOCAL' THEN 1 ELSE 0 END FROM tracks WHERE id = :trackId",
+    )
+    fun observeIsLocalOnly(trackId: String): Flow<Int?>
 
     @Query("SELECT * FROM tracks WHERE id IN (:trackIds)")
     suspend fun getByIds(trackIds: List<String>): List<TrackEntity>

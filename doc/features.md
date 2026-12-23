@@ -127,6 +127,7 @@ A complete, code-verified overview of all features currently implemented in **Ov
 - **Local Library Import, Folder Recognition & Deduplication:**
   - Uses `READ_MEDIA_AUDIO` (Android 13+) / `READ_EXTERNAL_STORAGE` (Android 12) to scan `Music/` (including legacy `Music/Overtone/`) on sign-in, Home refresh, or manual verification.
   - Songs that exist locally but not on Jellyfin are imported into the library as **local-only tracks** with synthetic IDs, grouped into local albums/artists, playable over `content://`, and searchable.
+  - Local-only tracks stay out of Jellyfin-synced **Favorites** and **Playlists** (their save/add actions are hidden); they remain available in Catalog, Search, local mixes, and offline playback.
   - Files matching a Jellyfin track are adopted as local copies (strict path, `±3 s` duration, metadata, or embedded Track-ID checks) instead of creating duplicates.
   - Reconcile only removes app-managed files from disk (verified by room ownership/embedded Overtone tags); adopted user files are detached from the app but never deleted.
 - **Reference-Counted Deletion & Storage Manager:** Tracks ownership across tracks, albums, and playlists so removing one playlist never deletes songs still downloaded via another album or playlist. **Settings → Downloads & Storage** displays total space used, lossless vs. MP3 breakdown, a full per-track download queue & file list (live status, errors, codec/bitrate, `Original` / `Server` / `On-device` badge, and per-track Cancel / Retry / Delete), **Verify files**, and **Clear all**.

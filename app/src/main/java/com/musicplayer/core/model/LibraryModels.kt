@@ -109,6 +109,7 @@ data class Album(
     val artworkUrl: String?,
     val premiereDate: Long? = null,
     val genres: List<String> = emptyList(),
+    val isLocalOnly: Boolean = false,
 )
 
 data class Artist(
@@ -117,6 +118,7 @@ data class Artist(
     val albumCount: Int,
     val isFavorite: Boolean,
     val artworkUrl: String?,
+    val isLocalOnly: Boolean = false,
 )
 
 data class Playlist(

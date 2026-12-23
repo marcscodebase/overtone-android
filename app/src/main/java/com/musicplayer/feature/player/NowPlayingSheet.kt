@@ -792,11 +792,13 @@ fun NowPlayingSheet(
                         }
                     }
                 }
-                AnimatedSaveIconButton(
-                    isSaved = isTrackSaved,
-                    onClick = onSaveOrAddToPlaylist,
-                    iconSize = 26.dp,
-                )
+                if (!track.isLocalOnly) {
+                    AnimatedSaveIconButton(
+                        isSaved = isTrackSaved,
+                        onClick = onSaveOrAddToPlaylist,
+                        iconSize = 26.dp,
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

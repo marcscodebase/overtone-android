@@ -176,6 +176,7 @@ class PlayerViewModel @Inject constructor(
 
     fun onToggleCurrentTrackFavorite() {
         val current = playbackState.value.currentTrack ?: return
+        if (current.isLocalOnly) return
         val target = !current.isFavorite
         playbackController.updateTrackFavorite(current.id, target)
         viewModelScope.launch {
