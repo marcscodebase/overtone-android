@@ -115,6 +115,10 @@
     <string name="settings_offline_mode_subtitle">Browse cached metadata and prefer downloaded local files</string>
     <string name="settings_left_handed_mode">Left-Handed Mode</string>
     <string name="settings_left_handed_mode_subtitle">Moves fast-scroller, floating buttons, and one-handed player controls to the left side</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_appearance_system">System</string>
+    <string name="settings_appearance_light">Light</string>
+    <string name="settings_appearance_dark">Dark</string>
 
     <string name="player_play_pause">Play or pause</string>
     <string name="player_progress_slider">Playback progress</string>
@@ -132,6 +136,7 @@
     <string name="queue_clear_up_next">Clear</string>
     <string name="queue_play_next">Play Next</string>
     <string name="queue_add_to_queue">Add to Queue</string>
+    <string name="track_start_instant_mix">Start Instant Mix</string>
     <string name="queue_remove">Remove from queue</string>
     <string name="queue_move_up">Move up</string>
     <string name="queue_move_down">Move down</string>

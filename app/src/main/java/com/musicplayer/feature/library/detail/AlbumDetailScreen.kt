@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -20,6 +21,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -28,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musicplayer.R
 import com.musicplayer.core.common.Formatters
 import com.musicplayer.core.designsystem.component.AnimatedFavoriteIconButton
+import com.musicplayer.core.designsystem.component.ArtworkLightboxDialog
 import com.musicplayer.core.designsystem.component.CollectionDetailHeader
 import com.musicplayer.core.designsystem.component.EmptyState
 import com.musicplayer.core.designsystem.component.OfflineStatusBanner
@@ -57,6 +62,7 @@ fun AlbumDetailRoute(
         onTrackClick = viewModel::onTrackClick,
         onAddToQueue = viewModel::onAddToQueue,
         onToggleAlbumFavorite = viewModel::onToggleAlbumFavorite,
+        onTogglePin = viewModel::onTogglePin,
         onGoToTrackArtist = onGoToTrackArtist,
         onAddToPlaylist = onAddToPlaylist,
         onToggleTrackDownload = onToggleTrackDownload,
@@ -76,6 +82,7 @@ fun AlbumDetailScreen(
     onTrackClick: (Int) -> Unit,
     onAddToQueue: (Track) -> Unit,
     onToggleAlbumFavorite: () -> Unit,
+    onTogglePin: () -> Unit,
     onGoToTrackArtist: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onToggleTrackDownload: (Track) -> Unit,
@@ -84,6 +91,11 @@ fun AlbumDetailScreen(
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    var showArtworkLightbox by rememberSaveable { mutableStateOf(false) }
+    val album = state.album
+    val resolvedTitle = album?.title ?: state.tracks.firstOrNull()?.albumName.orEmpty()
+    val resolvedSubtitle = album?.artistName ?: state.tracks.firstOrNull()?.artistName.orEmpty()
+    val resolvedArtworkUrl = album?.artworkUrl ?: state.tracks.firstOrNull()?.artworkUrl
     SwipeDownToDismissContainer(
         isAtTop = { listState.isAtTopOfList() },
         onDismiss = onBackClick,
@@ -103,7 +115,20 @@ fun AlbumDetailScreen(
                     }
                 },
                 actions = {
-                    state.album?.let { album ->
+                    album?.let { album ->
+                        IconButton(onClick = onTogglePin) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = stringResource(
+                                    if (state.isPinned) R.string.library_unpin else R.string.library_pin_to_top,
+                                ),
+                                tint = if (state.isPinned) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
                         if (!album.isLocalOnly) {
                             val allTracksDownloaded =
                                 state.tracks.isNotEmpty() && state.tracks.all { it.isDownloaded }
@@ -152,7 +177,6 @@ fun AlbumDetailScreen(
             )
         },
     ) { innerPadding ->
-        val album = state.album
         if (album == null && state.tracks.isEmpty()) {
             EmptyState(
                 title = stringResource(R.string.detail_not_found_title),
@@ -182,15 +206,16 @@ fun AlbumDetailScreen(
                 item(key = "album_header") {
                     val artistId = album?.artistId ?: state.tracks.firstOrNull()?.artistId
                     CollectionDetailHeader(
-                        title = album?.title ?: state.tracks.firstOrNull()?.albumName.orEmpty(),
-                        subtitle = album?.artistName ?: state.tracks.firstOrNull()?.artistName.orEmpty(),
+                        title = resolvedTitle,
+                        subtitle = resolvedSubtitle,
                         metadata = metadata,
-                        artworkUrl = album?.artworkUrl ?: state.tracks.firstOrNull()?.artworkUrl,
+                        artworkUrl = resolvedArtworkUrl,
                         isCircularArtwork = false,
                         canPlay = state.playableTracks.isNotEmpty(),
                         onPlayClick = onPlayAll,
                         onShuffleClick = onShuffleAll,
                         onSubtitleClick = artistId?.let { id -> { onArtistClick(id) } },
+                        onArtworkClick = { showArtworkLightbox = true },
                     )
                 }
                 itemsIndexed(
@@ -213,5 +238,14 @@ fun AlbumDetailScreen(
             }
         }
     }
+    }
+
+    if (showArtworkLightbox && resolvedTitle.isNotBlank()) {
+        ArtworkLightboxDialog(
+            url = resolvedArtworkUrl,
+            title = resolvedTitle,
+            subtitle = resolvedSubtitle,
+            onDismiss = { showArtworkLightbox = false },
+        )
     }
 }

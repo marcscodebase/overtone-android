@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.musicplayer.core.model.AppThemeMode
 import com.musicplayer.core.model.CellularBitrateCap
 import com.musicplayer.core.model.DownloadQuality
 import com.musicplayer.core.model.DownloadQualityMode
@@ -55,6 +56,7 @@ class UserPreferencesDataStore @Inject constructor(
             pinnedLibraryKeys = decodePinnedKeys(prefs[KEY_PINNED_LIBRARY_KEYS]),
             leftHandedMode = prefs[KEY_LEFT_HANDED_MODE] ?: false,
             recentSearches = SearchHistoryCodec.decode(prefs[KEY_RECENT_SEARCHES]),
+            appearanceMode = AppThemeMode.fromNameOrDefault(prefs[KEY_APPEARANCE_MODE]),
         )
     }
 
@@ -152,6 +154,10 @@ class UserPreferencesDataStore @Inject constructor(
         dataStore.edit { it[KEY_LEFT_HANDED_MODE] = enabled }
     }
 
+    suspend fun setAppearanceMode(mode: AppThemeMode) {
+        dataStore.edit { it[KEY_APPEARANCE_MODE] = mode.name }
+    }
+
     suspend fun addRecentSearch(query: String) {
         if (query.isBlank()) return
         dataStore.edit { prefs ->
@@ -211,5 +217,6 @@ class UserPreferencesDataStore @Inject constructor(
         private val KEY_PINNED_LIBRARY_KEYS = stringPreferencesKey("pinned_library_keys")
         private val KEY_LEFT_HANDED_MODE = booleanPreferencesKey("left_handed_mode")
         private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+        private val KEY_APPEARANCE_MODE = stringPreferencesKey("appearance_mode")
     }
 }

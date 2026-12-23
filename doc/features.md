@@ -33,7 +33,7 @@ A complete, code-verified overview of all features currently implemented in **Ov
 ---
 
 ## 3. Pure Material You UI & Gesture Navigation
-- **Strict Pure Material You Theming:** Uses `dynamicDarkColorScheme` / `dynamicLightColorScheme` derived strictly from the system wallpaper and Light/Dark mode with zero hardcoded UI hex colors, edge-to-edge rendering, animated shimmer loading placeholders, retry/empty states, and Coil 3 artwork caching (20 % RAM + 150 MB disk cache).
+- **Strict Pure Material You Theming:** Uses `dynamicDarkColorScheme` / `dynamicLightColorScheme` derived strictly from the system wallpaper with zero hardcoded UI hex colors, edge-to-edge rendering, animated shimmer loading placeholders, retry/empty states, and Coil 3 artwork caching (20 % RAM + 150 MB disk cache). Includes an explicit **Appearance** selector (**System / Light / Dark**) persisted on-device and an **Overtone harmonic-ring brand mark** on the login screen.
 - **Swipeable 3-Tab Navigation:** Single-row top bar (`Home` | `Library` | `Catalog`) backed by a smooth 3-page `HorizontalPager` with no bottom navigation bar.
 - **Contextual Floating Action Buttons:**
   - **Home:** Floating **Search** FAB.
@@ -54,7 +54,7 @@ A complete, code-verified overview of all features currently implemented in **Ov
 - **Zone 2 — Smart Mixes ("Made For You" — Jellyfin + Offline-First):**
   - **Daylist:** Deterministically blends familiar favorites/rotation (~45 %), rediscovery tracks (~30 %), and unplayed catalog gems (~25 %) into a 50-track mix refreshed 4 times daily (`00:00`, `06:00`, `12:00`, `18:00`) plus on-demand **Refresh now** in the detail screen.
   - **On Repeat:** Your heavy-rotation tracks ranked by play count, recency, and favorites.
-  - **Jellyfin Instant Mix:** Live artist radio powered by Jellyfin's native `InstantMixApi` when online, seamlessly falling back to a genre/decade/artist local Room mix when offline or unreachable.
+  - **Jellyfin Instant Mix:** Live radio powered by Jellyfin's native `InstantMixApi` when online, seamlessly falling back to a local Room mix when offline or unreachable. Start a mix from any non-local track's overflow menu (**Start Instant Mix**) or directly from an artist's detail top bar.
   - **Time Capsule:** Rediscover beloved tracks & favorites you haven't played in weeks/months.
   - **Deep Cuts:** Completely unplayed tracks (`playCount == 0`) from your catalog, weighted toward artists you already love.
 - **Zone 3 — Conscious Listening & Discovery ("From Your Shelf"):**
@@ -68,7 +68,7 @@ A complete, code-verified overview of all features currently implemented in **Ov
 
 ## 5. Personal Library, Full Server Catalog, Playlists & Artist Discography
 - **Spotify-Style Personal `Library` Tab:**
-  - Unified collection list containing **Pinned items** at the top (long-press or `⋮` menu → *Pin to top* / *Unpin*, persisted across restarts), built-in **Favorite Songs** & **Downloaded Songs** collection rows (sorting naturally into the alphabetical list when unpinned, opening dedicated detail screens with Play, Shuffle, Sort, and pull-down-to-dismiss), your **Playlist Folders & Playlists**, and **curated Albums & Artists** (favorited, downloaded, or pinned).
+  - Unified collection list containing **Pinned items** at the top (long-press or `⋮` menu → *Pin to top* / *Unpin*, persisted across restarts; albums, artists, and playlists can also be pinned directly from their detail screens), built-in **Favorite Songs** & **Downloaded Songs** collection rows (sorting naturally into the alphabetical list when unpinned, opening dedicated detail screens with Play, Shuffle, Sort, and pull-down-to-dismiss), your **Playlist Folders & Playlists**, and **curated Albums & Artists** (favorited, downloaded, or pinned).
   - Toggleable filter chips (`Playlists`, `Albums`, `Artists`, `Downloaded` — tap again or `✕` to return to the unified view), inline **Sort picker** (*Alphabetical*, *Recently Added*, *Creator*), and quick Offline Mode toggle in the top bar (which auto-filters to `Downloaded`).
 - **Full-Server `Catalog` Tab:**
   - Dedicated 3rd tab browsing everything on your Jellyfin server (`Albums`, `Artists`, `Songs`) with per-tab sorting (*Alphabetical*, *Recently Added* / *Recently Played* / *Most Albums*, *Artist*) and total counts, keeping personal Library uncluttered even on huge servers.
@@ -76,7 +76,8 @@ A complete, code-verified overview of all features currently implemented in **Ov
 - **Playlist Management & Reorder Mode:** Top-bar Download/Remove, toggleable **Reorder Mode** (move up/down arrows and inline delete), overflow actions (*Move to folder*, *Rename playlist*, *Delete playlist*), *Remove from playlist* track action, and an inline **Sync downloads** button inside the Auto-Sync card.
 - **Quick Save & Playlist Picker (`+` / `✓`):** Available on the Mini-Player, Full-Screen Player, and every track row (`✓` reflects favorited or in any playlist). Tapping `+` on an unfavorited track immediately saves it to **Favorites** and opens the multi-playlist sheet, which also includes an inline **New Playlist** creator.
 - **Enhanced Artist & Album Views:**
-  - **Album Detail:** Top-bar Download/Remove and Favorite heart, track numbers, total duration, and clickable artist headers.
+  - **Album Detail:** Top-bar Download/Remove, Favorite heart, and Pin to top, track numbers, total duration, and clickable artist headers.
+  - **Artwork Lightbox:** Tap cover art in Album, Playlist, Artist, or Now Playing views to open a full-screen artwork viewer with title/artist caption and tap-anywhere or Close dismissal; a subtle zoom badge marks the header cover as enlargeable.
   - **Artist Liked Songs Row:** Compact Spotify-style shortcut right under Play/Shuffle (shown when you have ≥ 1 favorited song by the artist) opening all favorited songs by that artist with Play/Shuffle controls.
   - **Personal Most Played (Top 5 → Top 10):** Ranked list of your most-played tracks by the artist (displaying rank and play count, filling remaining slots with additional artist tracks if fewer have been played) with an inline **Show top 10 / Show less** toggle.
   - **Chronological All Songs & All Albums:** Dedicated **View all songs** (grouped by release year, with Play/Shuffle) and **View all** albums views sorted by `ProductionYear` with `PremiereDate` tie-breaking, defaulting to *Newest first* with a quick toggle to *Oldest first*.
@@ -106,6 +107,7 @@ A complete, code-verified overview of all features currently implemented in **Ov
 - **Spotify-Style Queue & Last Played Sheet:**
   - Swipeable 2-tab sheet (**Queue** | **Last Played** — up to 50 recent tracks with tap-to-play, Save `+`/`✓`, and overflow menu) with automatic scroll-to-top reset when switching tabs.
   - Pinned Now Playing row, priority **Next in Queue** section for manually queued tracks above **Next from \<context\>**, tap-to-jump, drag-handle reordering with haptic/elevation feedback, swipe/tap removal, `Clear` / `Clear all`, and **Reshuffle Queue** (when Shuffle is active with ≥ 2 upcoming tracks).
+  - Every playable track row's overflow menu includes **Play Next**, **Add to Queue**, and **Start Instant Mix** alongside saving, downloading, and album/artist navigation.
   - Playback queue persisted in Room and current index/position persisted in DataStore across app and service restarts.
 - **Now Playing Quick Actions:** Tap `"Playing from <Album>"` in the top bar to jump straight to the album, tap the track title/artist for quick album/artist navigation, and manage per-track downloads directly via the 4-state download button (Download / Cancel / Remove / Retry) beside `+`/`✓`.
 - **Synced & Plain Lyrics:**

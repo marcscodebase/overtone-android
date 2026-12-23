@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Card
@@ -57,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musicplayer.R
 import com.musicplayer.core.common.Formatters
 import com.musicplayer.core.designsystem.component.ArtworkCard
+import com.musicplayer.core.designsystem.component.ArtworkLightboxDialog
 import com.musicplayer.core.designsystem.component.CollectionDetailHeader
 import com.musicplayer.core.designsystem.component.EmptyState
 import com.musicplayer.core.designsystem.component.LazyColumnFastScroller
@@ -103,6 +105,7 @@ fun PlaylistDetailRoute(
         onDownloadPlaylist = onDownloadPlaylist,
         onRemovePlaylistDownload = onRemovePlaylistDownload,
         onToggleReorderMode = viewModel::onToggleReorderMode,
+        onTogglePin = viewModel::onTogglePin,
         onMoveTrack = viewModel::onMoveTrack,
         onRemoveTrack = viewModel::onRemoveTrack,
         onToggleAutoSyncDownloads = viewModel::onToggleAutoSyncDownloads,
@@ -129,6 +132,7 @@ fun PlaylistDetailScreen(
     onDownloadPlaylist: (playlistId: String, name: String) -> Unit,
     onRemovePlaylistDownload: (playlistId: String, name: String) -> Unit,
     onToggleReorderMode: () -> Unit,
+    onTogglePin: () -> Unit,
     onMoveTrack: (Int, Int) -> Unit,
     onRemoveTrack: (String) -> Unit,
     onToggleAutoSyncDownloads: (Boolean) -> Unit,
@@ -142,6 +146,11 @@ fun PlaylistDetailScreen(
     var showRenameDialog by rememberSaveable { mutableStateOf(false) }
     var showMoveFolderDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
+    var showArtworkLightbox by rememberSaveable { mutableStateOf(false) }
+    val playlistTitle = state.playlist?.name ?: stringResource(R.string.library_filter_playlists)
+    val playlistSubtitle = state.playlist?.folderName?.let {
+        "${stringResource(R.string.playlist_label)} • $it"
+    } ?: stringResource(R.string.playlist_label)
 
     val listState = rememberLazyListState()
     SwipeDownToDismissContainer(
@@ -227,6 +236,32 @@ fun PlaylistDetailScreen(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
                         ) {
+                            state.playlist?.let { playlist ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (state.isPinned) R.string.library_unpin else R.string.library_pin_to_top,
+                                            ),
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PushPin,
+                                            contentDescription = null,
+                                            tint = if (state.isPinned) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onTogglePin()
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.playlist_move_to_folder)) },
                                 leadingIcon = {
@@ -292,17 +327,16 @@ fun PlaylistDetailScreen(
                 }
             }
             item(key = "playlist_header") {
-                val baseLabel = stringResource(R.string.playlist_label)
-                val subtitle = state.playlist?.folderName?.let { "$baseLabel • $it" } ?: baseLabel
                 CollectionDetailHeader(
-                    title = state.playlist?.name ?: stringResource(R.string.library_filter_playlists),
-                    subtitle = subtitle,
+                    title = playlistTitle,
+                    subtitle = playlistSubtitle,
                     metadata = metadata,
                     artworkUrl = state.playlist?.artworkUrl,
                     isCircularArtwork = false,
                     canPlay = state.playableTracks.isNotEmpty(),
                     onPlayClick = onPlayAll,
                     onShuffleClick = onShuffleAll,
+                    onArtworkClick = { showArtworkLightbox = true },
                 )
             }
             state.playlist?.let { playlist ->
@@ -406,6 +440,15 @@ fun PlaylistDetailScreen(
         }
         }
     }
+    }
+
+    if (showArtworkLightbox) {
+        ArtworkLightboxDialog(
+            url = state.playlist?.artworkUrl,
+            title = playlistTitle,
+            subtitle = playlistSubtitle,
+            onDismiss = { showArtworkLightbox = false },
+        )
     }
 
     if (showRenameDialog) {

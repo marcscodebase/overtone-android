@@ -3,6 +3,7 @@ package com.musicplayer.feature.library.detail
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.Album
 import com.musicplayer.core.model.DownloadOwnerType
 import com.musicplayer.core.model.DownloadStatus
@@ -12,6 +13,7 @@ import com.musicplayer.core.network.OfflineStatus
 import com.musicplayer.data.repository.DownloadRepository
 import com.musicplayer.data.repository.LibraryRepository
 import com.musicplayer.data.repository.SyncRepository
+import com.musicplayer.feature.library.LibraryListItem
 import com.musicplayer.player.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +31,7 @@ data class AlbumDetailUiState(
     val activeTrackId: String? = null,
     val offlineStatus: OfflineStatus = OfflineStatus(),
     val isAlbumPinnedDownloaded: Boolean = false,
+    val isPinned: Boolean = false,
     val isDownloadingAny: Boolean = false,
 ) {
     val isOffline: Boolean get() = offlineStatus.isOffline
@@ -44,9 +47,14 @@ class AlbumDetailViewModel @Inject constructor(
     private val syncRepository: SyncRepository,
     private val playbackController: PlaybackController,
     private val offlineStateProvider: OfflineStateProvider,
+    private val preferencesDataStore: UserPreferencesDataStore,
 ) : ViewModel() {
 
     private val albumId: String = checkNotNull(savedStateHandle["albumId"])
+
+    private val pinnedKeysFlow = preferencesDataStore.userPreferences
+        .map { it.pinnedLibraryKeys.toSet() }
+        .distinctUntilChanged()
 
     private val downloadStatusBundle = combine(
         downloadRepository.observeOwnerHasDownloadRefs(DownloadOwnerType.ALBUM, albumId),
@@ -61,7 +69,8 @@ class AlbumDetailViewModel @Inject constructor(
         libraryRepository.observeAlbumTracks(albumId),
         playbackController.playbackState.map { it.currentTrack?.id }.distinctUntilChanged(),
         downloadStatusBundle,
-    ) { album, tracks, activeId, (hasAlbumRefs, records, offline) ->
+        pinnedKeysFlow,
+    ) { album, tracks, activeId, (hasAlbumRefs, records, offline), pinnedKeys ->
         val downloadingAny = tracks.any { track ->
             val st = records[track.id]?.status
             st == DownloadStatus.QUEUED || st == DownloadStatus.DOWNLOADING || st == DownloadStatus.TRANSCODING
@@ -72,6 +81,7 @@ class AlbumDetailViewModel @Inject constructor(
             activeTrackId = activeId,
             offlineStatus = offline,
             isAlbumPinnedDownloaded = hasAlbumRefs,
+            isPinned = LibraryListItem.albumPinKey(albumId) in pinnedKeys,
             isDownloadingAny = downloadingAny,
         )
     }.stateIn(
@@ -108,6 +118,12 @@ class AlbumDetailViewModel @Inject constructor(
     fun onPlayNext(track: Track) = playbackController.playNext(track)
 
     fun onAddToQueue(track: Track) = playbackController.addToQueue(track)
+
+    fun onTogglePin() {
+        viewModelScope.launch {
+            preferencesDataStore.toggleLibraryPin(LibraryListItem.albumPinKey(albumId))
+        }
+    }
 
     fun onToggleAlbumFavorite() {
         val album = uiState.value.album ?: return

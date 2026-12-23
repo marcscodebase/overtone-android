@@ -24,7 +24,9 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -37,6 +39,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musicplayer.R
 import com.musicplayer.core.designsystem.component.AlbumCarouselCard
 import com.musicplayer.core.designsystem.component.AnimatedFavoriteIconButton
+import com.musicplayer.core.designsystem.component.ArtworkLightboxDialog
 import com.musicplayer.core.designsystem.component.CollectionDetailHeader
 import com.musicplayer.core.designsystem.component.EmptyState
 import com.musicplayer.core.designsystem.component.OfflineStatusBanner
@@ -65,6 +71,7 @@ fun ArtistDetailRoute(
     onGoToTrackArtist: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onToggleTrackDownload: (Track) -> Unit,
+    onStartInstantMix: (seedId: String, seedName: String) -> Unit,
     viewModel: ArtistDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -87,9 +94,13 @@ fun ArtistDetailRoute(
         onToggleTopTracksExpanded = viewModel::onToggleTopTracksExpanded,
         onAddToQueue = viewModel::onAddToQueue,
         onToggleArtistFavorite = viewModel::onToggleArtistFavorite,
+        onTogglePin = viewModel::onTogglePin,
         onGoToTrackArtist = onGoToTrackArtist,
         onAddToPlaylist = onAddToPlaylist,
         onToggleTrackDownload = onToggleTrackDownload,
+        onStartInstantMix = {
+            state.artist?.let { artist -> onStartInstantMix(artist.id, artist.name) }
+        },
     )
 }
 
@@ -108,12 +119,17 @@ fun ArtistDetailScreen(
     onToggleTopTracksExpanded: () -> Unit,
     onAddToQueue: (Track) -> Unit,
     onToggleArtistFavorite: () -> Unit,
+    onTogglePin: () -> Unit,
     onGoToTrackArtist: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onToggleTrackDownload: (Track) -> Unit,
+    onStartInstantMix: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    var showArtworkLightbox by rememberSaveable { mutableStateOf(false) }
+    val artist = state.artist
+    val resolvedArtistName = artist?.name ?: state.tracks.firstOrNull()?.artistName.orEmpty()
     SwipeDownToDismissContainer(
         isAtTop = { listState.isAtTopOfList() },
         onDismiss = onBackClick,
@@ -133,11 +149,31 @@ fun ArtistDetailScreen(
                     }
                 },
                 actions = {
-                    state.artist?.let { artist ->
+                    artist?.let { artist ->
                         if (!artist.isLocalOnly) {
+                            IconButton(onClick = onStartInstantMix) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = stringResource(R.string.track_start_instant_mix),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             AnimatedFavoriteIconButton(
                                 isFavorite = artist.isFavorite,
                                 onClick = onToggleArtistFavorite,
+                            )
+                        }
+                        IconButton(onClick = onTogglePin) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = stringResource(
+                                    if (state.isPinned) R.string.library_unpin else R.string.library_pin_to_top,
+                                ),
+                                tint = if (state.isPinned) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                             )
                         }
                     }
@@ -145,7 +181,6 @@ fun ArtistDetailScreen(
             )
         },
     ) { innerPadding ->
-        val artist = state.artist
         if (artist == null && state.albums.isEmpty() && state.tracks.isEmpty()) {
             EmptyState(
                 title = stringResource(R.string.detail_not_found_title),
@@ -167,7 +202,7 @@ fun ArtistDetailScreen(
                 }
                 item(key = "artist_header") {
                     CollectionDetailHeader(
-                        title = artist?.name ?: state.tracks.firstOrNull()?.artistName.orEmpty(),
+                        title = resolvedArtistName,
                         subtitle = stringResource(R.string.library_filter_artists),
                         metadata = "${state.albums.size} albums • ${state.tracks.size} songs",
                         artworkUrl = artist?.artworkUrl,
@@ -175,6 +210,7 @@ fun ArtistDetailScreen(
                         canPlay = state.playableTracks.isNotEmpty(),
                         onPlayClick = onPlayAll,
                         onShuffleClick = onShuffleAll,
+                        onArtworkClick = { showArtworkLightbox = true },
                     )
                 }
 
@@ -317,6 +353,16 @@ fun ArtistDetailScreen(
             }
         }
     }
+    }
+
+    if (showArtworkLightbox && resolvedArtistName.isNotBlank()) {
+        ArtworkLightboxDialog(
+            url = artist?.artworkUrl,
+            title = resolvedArtistName,
+            subtitle = stringResource(R.string.library_filter_artists),
+            isCircular = true,
+            onDismiss = { showArtworkLightbox = false },
+        )
     }
 }
 

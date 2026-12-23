@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.musicplayer.core.common.AppError
 import com.musicplayer.core.common.AppResult
+import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.DownloadOwnerType
 import com.musicplayer.core.model.DownloadStatus
 import com.musicplayer.core.model.Playlist
@@ -17,6 +18,7 @@ import com.musicplayer.data.repository.DownloadRepository
 import com.musicplayer.data.repository.LibraryRepository
 import com.musicplayer.data.repository.PlaylistRepository
 import com.musicplayer.data.repository.SyncRepository
+import com.musicplayer.feature.library.LibraryListItem
 import com.musicplayer.player.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,7 @@ data class PlaylistDetailUiState(
     val activeTrackId: String? = null,
     val offlineStatus: OfflineStatus = OfflineStatus(),
     val isPlaylistPinnedDownloaded: Boolean = false,
+    val isPinned: Boolean = false,
     val isDownloadingAny: Boolean = false,
     val isSyncing: Boolean = false,
     val isReordering: Boolean = false,
@@ -58,6 +61,7 @@ class PlaylistDetailViewModel @Inject constructor(
     private val syncRepository: SyncRepository,
     private val playbackController: PlaybackController,
     private val offlineStateProvider: OfflineStateProvider,
+    private val preferencesDataStore: UserPreferencesDataStore,
 ) : ViewModel() {
 
     private val playlistId: String = checkNotNull(savedStateHandle["playlistId"])
@@ -65,14 +69,18 @@ class PlaylistDetailViewModel @Inject constructor(
     private val isReordering = MutableStateFlow(false)
     private val isDeleted = MutableStateFlow(false)
     private val errorMessage = MutableStateFlow<String?>(null)
+    private val pinnedKeysFlow = preferencesDataStore.userPreferences
+        .map { it.pinnedLibraryKeys.toSet() }
+        .distinctUntilChanged()
 
     private val metaState = combine(
         isSyncing,
         isReordering,
         isDeleted,
         errorMessage,
-    ) { syncing, reordering, deleted, err ->
-        PlaylistMeta(syncing, reordering, deleted, err)
+        pinnedKeysFlow,
+    ) { syncing, reordering, deleted, err, pinnedKeys ->
+        PlaylistMeta(syncing, reordering, deleted, err, pinnedKeys)
     }
 
     private val downloadMetaState = combine(
@@ -110,6 +118,7 @@ class PlaylistDetailViewModel @Inject constructor(
             activeTrackId = activeId,
             offlineStatus = offline,
             isPlaylistPinnedDownloaded = hasRefs,
+            isPinned = LibraryListItem.playlistPinKey(playlistId) in meta.pinnedKeys,
             isDownloadingAny = downloadingAny,
             isSyncing = meta.isSyncing,
             isReordering = meta.isReordering,
@@ -176,6 +185,12 @@ class PlaylistDetailViewModel @Inject constructor(
     fun onPlayNext(track: Track) = playbackController.playNext(track)
 
     fun onAddToQueue(track: Track) = playbackController.addToQueue(track)
+
+    fun onTogglePin() {
+        viewModelScope.launch {
+            preferencesDataStore.toggleLibraryPin(LibraryListItem.playlistPinKey(playlistId))
+        }
+    }
 
     fun onToggleTrackFavorite(track: Track) {
         val target = !track.isFavorite
@@ -253,5 +268,6 @@ class PlaylistDetailViewModel @Inject constructor(
         val isReordering: Boolean,
         val isDeleted: Boolean,
         val errorMessage: String?,
+        val pinnedKeys: Set<String>,
     )
 }

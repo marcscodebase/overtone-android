@@ -3,6 +3,7 @@ package com.musicplayer.feature.library.detail
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.Album
 import com.musicplayer.core.model.Artist
 import com.musicplayer.core.model.Track
@@ -10,6 +11,7 @@ import com.musicplayer.core.network.OfflineStateProvider
 import com.musicplayer.core.network.OfflineStatus
 import com.musicplayer.data.repository.LibraryRepository
 import com.musicplayer.data.repository.SyncRepository
+import com.musicplayer.feature.library.LibraryListItem
 import com.musicplayer.player.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +35,7 @@ data class ArtistDetailUiState(
     val isTopTracksExpanded: Boolean = false,
     val activeTrackId: String? = null,
     val offlineStatus: OfflineStatus = OfflineStatus(),
+    val isPinned: Boolean = false,
 ) {
     val isOffline: Boolean get() = offlineStatus.isOffline
     val displayedTopTracks: List<Track>
@@ -57,10 +60,14 @@ class ArtistDetailViewModel @Inject constructor(
     private val syncRepository: SyncRepository,
     private val playbackController: PlaybackController,
     private val offlineStateProvider: OfflineStateProvider,
+    private val preferencesDataStore: UserPreferencesDataStore,
 ) : ViewModel() {
 
     private val artistId: String = checkNotNull(savedStateHandle["artistId"])
     private val topTracksExpanded = MutableStateFlow(false)
+    private val pinnedKeysFlow = preferencesDataStore.userPreferences
+        .map { it.pinnedLibraryKeys.toSet() }
+        .distinctUntilChanged()
 
     private val coreDataFlow = combine(
         libraryRepository.observeArtist(artistId),
@@ -75,7 +82,8 @@ class ArtistDetailViewModel @Inject constructor(
         playbackController.playbackState.map { it.currentTrack?.id }.distinctUntilChanged(),
         offlineStateProvider.offlineStatus,
         topTracksExpanded,
-    ) { (artist, albums, tracks), activeId, offline, expanded ->
+        pinnedKeysFlow,
+    ) { (artist, albums, tracks), activeId, offline, expanded, pinnedKeys ->
         val albumsById = albums.associateBy { it.id }
         val sortedAlbums = ArtistCatalogHelper.chronologicalAlbums(albums, ChronologicalOrder.NEWEST_FIRST)
         val sortedTracks = ArtistCatalogHelper.chronologicalTracks(
@@ -100,6 +108,7 @@ class ArtistDetailViewModel @Inject constructor(
             isTopTracksExpanded = expanded,
             activeTrackId = activeId,
             offlineStatus = offline,
+            isPinned = LibraryListItem.artistPinKey(artistId) in pinnedKeys,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -139,6 +148,12 @@ class ArtistDetailViewModel @Inject constructor(
     fun onPlayNext(track: Track) = playbackController.playNext(track)
 
     fun onAddToQueue(track: Track) = playbackController.addToQueue(track)
+
+    fun onTogglePin() {
+        viewModelScope.launch {
+            preferencesDataStore.toggleLibraryPin(LibraryListItem.artistPinKey(artistId))
+        }
+    }
 
     fun onToggleArtistFavorite() {
         val artist = uiState.value.artist ?: return

@@ -22,7 +22,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -111,6 +110,8 @@ import com.musicplayer.core.designsystem.component.AnimatedPlayPauseIcon
 import com.musicplayer.core.designsystem.component.AnimatedSaveIconButton
 import com.musicplayer.core.designsystem.component.ArtworkCard
 import com.musicplayer.core.designsystem.component.ArtworkColorExtractor
+import com.musicplayer.core.designsystem.component.ArtworkLightboxDialog
+import com.musicplayer.core.designsystem.theme.LocalDarkTheme
 import com.musicplayer.core.designsystem.component.ArtworkGlowCache
 import com.musicplayer.core.designsystem.component.ArtworkGlowCacheEntry
 import com.musicplayer.core.designsystem.component.ArtworkGlowPalette
@@ -165,6 +166,7 @@ fun NowPlayingSheet(
         (downloadStatus == DownloadStatus.COMPLETED && !downloadRecord.mediaStoreUri.isNullOrBlank())
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var qualityMenuExpanded by remember(track.id) { mutableStateOf(false) }
+    var showArtworkLightbox by remember(track.id) { mutableStateOf(false) }
 
     val loadedLyrics = lyricsState.lyrics?.takeIf { lyricsState.trackId == track.id && it.lines.isNotEmpty() }
     val hasLyrics = loadedLyrics != null || track.hasLyrics
@@ -187,7 +189,7 @@ fun NowPlayingSheet(
         val durationMs = state.durationMs.coerceAtLeast(1L)
 
         val context = LocalContext.current
-        val isDarkTheme = isSystemInDarkTheme()
+        val isDarkTheme = LocalDarkTheme.current
         val fallbackGlowPrimary = MaterialTheme.colorScheme.primary
         val fallbackGlowSecondary = MaterialTheme.colorScheme.tertiary
         // Keep the previous cover's glow while the next tiny 64px sample loads so there is
@@ -545,6 +547,7 @@ fun NowPlayingSheet(
                                 ambientShadowColor = shadowTint
                                 spotShadowColor = shadowTint
                             },
+                        onClick = { showArtworkLightbox = true },
                     )
                 }
             }
@@ -1038,6 +1041,15 @@ fun NowPlayingSheet(
                 }
             }
         }
+    }
+
+    if (showArtworkLightbox) {
+        ArtworkLightboxDialog(
+            url = track.artworkUrl,
+            title = track.albumName.ifBlank { track.title },
+            subtitle = track.artistName,
+            onDismiss = { showArtworkLightbox = false },
+        )
     }
 }
 

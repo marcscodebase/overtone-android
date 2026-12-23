@@ -2,6 +2,7 @@ package com.musicplayer.feature.home
 
 import com.musicplayer.core.model.Album
 import com.musicplayer.core.model.Artist
+import com.musicplayer.core.model.InstantMixSeedKind
 import com.musicplayer.core.model.Playlist
 import com.musicplayer.core.model.Track
 import com.musicplayer.core.model.UserPreferences
@@ -271,5 +272,55 @@ class HomeDiscoveryEngineTest {
         assertTrue(feed.quickAccessTiles.any { it.kind == QuickAccessKind.DOWNLOADED })
         // Album shelves only surface downloaded albums
         assertTrue(feed.recentlyAddedAlbums.all { it.id == "alb-dl" })
+    }
+
+    @Test
+    fun `local instant mix seeded by track blends seed artist and genre neighbors`() {
+        val tracks = buildList {
+            add(track("seed", albumId = "alb-seed", artistId = "art-seed", genres = listOf("Jazz"), year = 1990, isFavorite = true))
+            repeat(4) { i ->
+                add(track("same-artist-$i", artistId = "art-seed", genres = listOf("Jazz"), year = 1990))
+            }
+            repeat(4) { i ->
+                add(track("same-genre-$i", artistId = "art-other-$i", genres = listOf("Jazz"), year = 2005))
+            }
+            repeat(6) { i ->
+                add(track("unrelated-$i", artistId = "art-unrelated-$i", genres = listOf("Metal"), year = 2020))
+            }
+        }
+
+        val mix = HomeDiscoveryEngine.buildLocalInstantMixTracks(
+            tracks = tracks,
+            seedKind = InstantMixSeedKind.TRACK,
+            seedId = "seed",
+            seedName = "Seed Track",
+            refreshNonce = 1L,
+            limit = 9,
+        )
+
+        assertEquals(9, mix.size)
+        assertTrue(mix.any { it.id == "seed" })
+        assertTrue(mix.any { it.artistId == "art-seed" && it.id != "seed" })
+        assertTrue(mix.any { it.artistId?.startsWith("art-other-") == true })
+        assertTrue(mix.none { it.artistId?.startsWith("art-unrelated-") == true })
+    }
+
+    @Test
+    fun `local instant mix falls back to shuffled catalog for unknown seed`() {
+        val tracks = listOf(
+            track("one", artistId = "art-1"),
+            track("two", artistId = "art-2"),
+            track("three", artistId = "art-3"),
+        )
+
+        val mix = HomeDiscoveryEngine.buildLocalInstantMixTracks(
+            tracks = tracks,
+            seedKind = InstantMixSeedKind.ARTIST,
+            seedId = "missing-artist",
+            limit = 2,
+        )
+
+        assertEquals(2, mix.size)
+        assertTrue(mix.all { it.id in setOf("one", "two", "three") })
     }
 }

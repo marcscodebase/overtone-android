@@ -26,6 +26,18 @@ enum class ReplayGainMode {
     }
 }
 
+enum class AppThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK,
+    ;
+
+    companion object {
+        fun fromNameOrDefault(name: String?): AppThemeMode =
+            entries.firstOrNull { it.name == name } ?: SYSTEM
+    }
+}
+
 enum class StreamQualitySelection(val explicitBitrateKbps: Int? = null) {
     AUTO,
     LOCAL,
@@ -55,6 +67,7 @@ data class UserPreferences(
     val pinnedLibraryKeys: List<String> = DEFAULT_PINNED_LIBRARY_KEYS,
     val leftHandedMode: Boolean = false,
     val recentSearches: List<String> = emptyList(),
+    val appearanceMode: AppThemeMode = AppThemeMode.SYSTEM,
 ) {
     companion object {
         const val PIN_KEY_FAVORITES = "collection:favorites"

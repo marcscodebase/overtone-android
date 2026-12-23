@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.musicplayer.BuildConfig
 import com.musicplayer.R
 import com.musicplayer.core.common.Formatters
+import com.musicplayer.core.model.AppThemeMode
 import com.musicplayer.core.model.CellularBitrateCap
 import com.musicplayer.core.model.DownloadQuality
 import com.musicplayer.core.model.DownloadQualityMode
@@ -79,6 +80,7 @@ fun SettingsRoute(
         onOpenWireGuard = onOpenWireGuard,
         onToggleOfflineMode = viewModel::onToggleOfflineMode,
         onToggleLeftHandedMode = viewModel::onToggleLeftHandedMode,
+        onSelectAppearanceMode = viewModel::onSelectAppearanceMode,
         onSelectCellularBitrateCap = viewModel::onSelectCellularBitrateCap,
         onToggleAutoMatchOutputQuality = viewModel::onToggleAutoMatchOutputQuality,
         onToggleBitPerfectUsbAudio = viewModel::onToggleBitPerfectUsbAudio,
@@ -102,6 +104,7 @@ fun SettingsScreen(
     onOpenWireGuard: () -> Unit,
     onToggleOfflineMode: (Boolean) -> Unit,
     onToggleLeftHandedMode: (Boolean) -> Unit,
+    onSelectAppearanceMode: (AppThemeMode) -> Unit,
     onSelectCellularBitrateCap: (CellularBitrateCap) -> Unit,
     onToggleAutoMatchOutputQuality: (Boolean) -> Unit,
     onToggleBitPerfectUsbAudio: (Boolean) -> Unit,
@@ -116,6 +119,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     var showCellularDialog by rememberSaveable { mutableStateOf(false) }
+    var showAppearanceDialog by rememberSaveable { mutableStateOf(false) }
     var showDownloadQualityDialog by rememberSaveable { mutableStateOf(false) }
     var showReplayGainDialog by rememberSaveable { mutableStateOf(false) }
     var showSignOutDialog by rememberSaveable { mutableStateOf(false) }
@@ -178,6 +182,31 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAppearanceDialog = true }
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_appearance),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = formatAppearanceModeLabel(state.preferences.appearanceMode),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
 
@@ -732,6 +761,46 @@ fun SettingsScreen(
             },
         )
     }
+    if (showAppearanceDialog) {
+        AlertDialog(
+            onDismissRequest = { showAppearanceDialog = false },
+            title = { Text(stringResource(R.string.settings_appearance)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AppThemeMode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectAppearanceMode(mode)
+                                    showAppearanceDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = state.preferences.appearanceMode == mode,
+                                onClick = {
+                                    onSelectAppearanceMode(mode)
+                                    showAppearanceDialog = false
+                                },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = formatAppearanceModeLabel(mode),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAppearanceDialog = false }) {
+                    Text(stringResource(R.string.action_close))
+                }
+            },
+        )
+    }
     if (showDownloadQualityDialog) {
         val current = state.preferences.defaultDownloadQuality
         AlertDialog(
@@ -815,6 +884,13 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+@Composable
+private fun formatAppearanceModeLabel(mode: AppThemeMode): String = when (mode) {
+    AppThemeMode.SYSTEM -> stringResource(R.string.settings_appearance_system)
+    AppThemeMode.LIGHT -> stringResource(R.string.settings_appearance_light)
+    AppThemeMode.DARK -> stringResource(R.string.settings_appearance_dark)
 }
 
 @Composable

@@ -60,8 +60,11 @@ import com.musicplayer.core.designsystem.component.ExpressiveMotion
 import com.musicplayer.core.designsystem.component.LocalArtworkRetrySignal
 import com.musicplayer.core.designsystem.component.LocalIsPlaybackPlaying
 import com.musicplayer.core.designsystem.component.LocalLeftHandedMode
+import com.musicplayer.core.designsystem.component.LocalOnPlayNextTrack
 import com.musicplayer.core.designsystem.component.LocalOnSaveTrack
+import com.musicplayer.core.designsystem.component.LocalOnStartInstantMix
 import com.musicplayer.core.designsystem.component.LocalSavedTrackIds
+import com.musicplayer.core.model.InstantMixSeedKind
 import com.musicplayer.core.model.Track
 import com.musicplayer.feature.auth.AuthRoute
 import com.musicplayer.feature.download.DownloadActionsViewModel
@@ -69,6 +72,7 @@ import com.musicplayer.feature.download.DownloadQualitySheet
 import com.musicplayer.feature.home.DaylistRoute
 import com.musicplayer.feature.home.HomeCollectionRoute
 import com.musicplayer.feature.home.SmartMixRoute
+import com.musicplayer.feature.home.SmartMixType
 import com.musicplayer.feature.library.LibraryCollectionRoute
 import com.musicplayer.feature.library.detail.AlbumDetailRoute
 import com.musicplayer.feature.library.detail.ArtistCollectionRoute
@@ -288,6 +292,26 @@ private fun AuthenticatedShell(
         navController.navigate(ArtistDetailDestination(artistId))
     }
 
+    val navigateToInstantMix: (InstantMixSeedKind, String, String) -> Unit = { seedKind, seedId, seedName ->
+        showNowPlaying = false
+        showQueueSheet = false
+        pendingTrackNav = null
+        navController.navigate(
+            SmartMixDestination(
+                mixType = SmartMixType.JELLYFIN_INSTANT_MIX.routeKey,
+                seedId = seedId,
+                seedName = seedName,
+                seedKind = seedKind.name,
+            ),
+        )
+    }
+
+    val startTrackInstantMix: (Track) -> Unit = { track ->
+        if (!track.isLocalOnly) {
+            navigateToInstantMix(InstantMixSeedKind.TRACK, track.id, track.title)
+        }
+    }
+
     val onGoToTrackArtist: (Track) -> Unit = { track ->
         val artists = track.resolvedArtists
         when (artists.size) {
@@ -339,6 +363,8 @@ private fun AuthenticatedShell(
         LocalLeftHandedMode provides leftHandedMode,
         LocalSavedTrackIds provides trackIdsInPlaylists,
         LocalOnSaveTrack provides onSaveTrack,
+        LocalOnPlayNextTrack provides playerViewModel::onPlayNext,
+        LocalOnStartInstantMix provides startTrackInstantMix,
         LocalIsPlaybackPlaying provides playbackState.isPlaying,
     ) {
         Scaffold(
@@ -562,6 +588,9 @@ private fun AuthenticatedShell(
                         trackForPlaylistPicker = track
                     },
                     onToggleTrackDownload = downloadActionsViewModel::onToggleTrackDownload,
+                    onStartInstantMix = { seedId, seedName ->
+                        navigateToInstantMix(InstantMixSeedKind.ARTIST, seedId, seedName)
+                    },
                 )
             }
 
