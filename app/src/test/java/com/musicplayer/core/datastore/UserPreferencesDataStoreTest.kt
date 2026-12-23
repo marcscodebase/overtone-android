@@ -1,6 +1,7 @@
 package com.musicplayer.core.datastore
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.musicplayer.core.model.AppThemeMode
 import com.musicplayer.core.model.CellularBitrateCap
 import com.musicplayer.core.model.DownloadQuality
 import com.musicplayer.core.model.DownloadQualityMode
@@ -45,6 +46,7 @@ class UserPreferencesDataStoreTest {
         assertEquals(0f, prefs.replayGainPreampDb, 0.001f)
         assertTrue(prefs.selectedMusicLibraryIds.isEmpty())
         assertTrue(prefs.recentSearches.isEmpty())
+        assertEquals(AppThemeMode.SYSTEM, prefs.appearanceMode)
     }
 
     @Test
@@ -95,6 +97,9 @@ class UserPreferencesDataStoreTest {
 
         store.setLeftHandedMode(true)
         assertTrue(store.userPreferences.first().leftHandedMode)
+
+        store.setAppearanceMode(AppThemeMode.DARK)
+        assertEquals(AppThemeMode.DARK, store.userPreferences.first().appearanceMode)
     }
 
     @Test

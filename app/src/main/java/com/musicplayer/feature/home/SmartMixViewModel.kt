@@ -53,6 +53,9 @@ class SmartMixViewModel @Inject constructor(
     private val mixType = SmartMixType.fromRouteKey(destination.mixType)
     private val seedId = destination.seedId
     private val seedName = destination.seedName
+    private val seedKind = destination.seedKind
+        ?.let { raw -> InstantMixSeedKind.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
+        ?: InstantMixSeedKind.ARTIST
 
     private val refreshNonce = MutableStateFlow(0L)
     private val remoteTracks = MutableStateFlow<List<Track>?>(null)
@@ -114,9 +117,21 @@ class SmartMixViewModel @Inject constructor(
                 decadeStartYear = seedId?.toIntOrNull() ?: 2010,
                 seedSalt = "decade_$nonce",
             )
-            SmartMixType.JELLYFIN_INSTANT_MIX,
-            SmartMixType.DAYLIST,
-            -> {
+            SmartMixType.JELLYFIN_INSTANT_MIX -> {
+                val targetId = seedId
+                if (!targetId.isNullOrBlank()) {
+                    HomeDiscoveryEngine.buildLocalInstantMixTracks(
+                        tracks = pool,
+                        seedKind = seedKind,
+                        seedId = targetId,
+                        seedName = seedName,
+                        refreshNonce = nonce,
+                    ).ifEmpty { pool.shuffled().take(40) }
+                } else {
+                    pool.shuffled().take(40)
+                }
+            }
+            SmartMixType.DAYLIST -> {
                 val targetId = seedId
                 if (!targetId.isNullOrBlank()) {
                     HomeDiscoveryEngine.buildHomeFeed(
@@ -217,7 +232,7 @@ class SmartMixViewModel @Inject constructor(
                 )
 
                 else -> libraryRepository.getInstantMix(
-                    seedKind = InstantMixSeedKind.ARTIST,
+                    seedKind = seedKind,
                     seedId = seedId,
                     limit = 50,
                 )

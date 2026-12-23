@@ -33,10 +33,13 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -76,6 +79,8 @@ import com.musicplayer.core.model.Track
 
 val LocalSavedTrackIds = compositionLocalOf<Set<String>> { emptySet() }
 val LocalOnSaveTrack = staticCompositionLocalOf<((Track) -> Unit)?> { null }
+val LocalOnPlayNextTrack = staticCompositionLocalOf<((Track) -> Unit)?> { null }
+val LocalOnStartInstantMix = staticCompositionLocalOf<((Track) -> Unit)?> { null }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,6 +97,8 @@ fun TrackRow(
     subtitleOverride: String? = null,
     isTrackSaved: Boolean = track.isFavorite || track.id in LocalSavedTrackIds.current,
     onSaveOrAddToPlaylist: (() -> Unit)? = LocalOnSaveTrack.current?.let { handler -> { handler(track) } },
+    onPlayNext: (() -> Unit)? = LocalOnPlayNextTrack.current?.let { handler -> { handler(track) } },
+    onStartInstantMix: (() -> Unit)? = LocalOnStartInstantMix.current?.let { handler -> { handler(track) } },
     onAddToQueue: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
     onToggleDownload: (() -> Unit)? = null,
@@ -104,6 +111,8 @@ fun TrackRow(
     // server item to sync with, so their save/add actions are intentionally hidden.
     val effectiveSaveOrAddToPlaylist = if (track.isLocalOnly) null else onSaveOrAddToPlaylist
     val effectiveAddToPlaylist = if (track.isLocalOnly) null else onAddToPlaylist
+    val effectivePlayNext = if (enabled) onPlayNext else null
+    val effectiveStartInstantMix = if (enabled && !track.isLocalOnly) onStartInstantMix else null
     if (enabled && enableSwipeToQueue && onAddToQueue != null) {
         val haptic = LocalHapticFeedback.current
         val dismissState = rememberSwipeToDismissBoxState(
@@ -165,6 +174,8 @@ fun TrackRow(
                 subtitleOverride = subtitleOverride,
                 isTrackSaved = isTrackSaved,
                 onSaveOrAddToPlaylist = effectiveSaveOrAddToPlaylist,
+                onPlayNext = effectivePlayNext,
+                onStartInstantMix = effectiveStartInstantMix,
                 onAddToQueue = onAddToQueue,
                 onAddToPlaylist = effectiveAddToPlaylist,
                 onToggleDownload = onToggleDownload,
@@ -187,6 +198,8 @@ fun TrackRow(
             subtitleOverride = subtitleOverride,
             isTrackSaved = isTrackSaved,
             onSaveOrAddToPlaylist = effectiveSaveOrAddToPlaylist,
+            onPlayNext = effectivePlayNext,
+            onStartInstantMix = effectiveStartInstantMix,
             onAddToQueue = if (enabled) onAddToQueue else null,
             onAddToPlaylist = effectiveAddToPlaylist,
             onToggleDownload = onToggleDownload,
@@ -211,6 +224,8 @@ private fun TrackRowContent(
     subtitleOverride: String? = null,
     isTrackSaved: Boolean = false,
     onSaveOrAddToPlaylist: (() -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
+    onStartInstantMix: (() -> Unit)? = null,
     onAddToQueue: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
     onToggleDownload: (() -> Unit)? = null,
@@ -224,7 +239,9 @@ private fun TrackRowContent(
     val hasAlbumLink = onGoToAlbum != null && !track.albumId.isNullOrBlank()
     val hasArtistLink = onGoToArtist != null && track.resolvedArtists.isNotEmpty()
     val showDownloadAction = onToggleDownload != null && !track.isLocalOnly
-    val hasMenu = onAddToQueue != null ||
+    val hasMenu = onPlayNext != null ||
+        onStartInstantMix != null ||
+        onAddToQueue != null ||
         onAddToPlaylist != null || showDownloadAction ||
         hasAlbumLink || hasArtistLink ||
         (extraMenuActionLabel != null && onExtraMenuAction != null)
@@ -374,6 +391,18 @@ private fun TrackRowContent(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                 ) {
+                    if (onPlayNext != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.queue_play_next)) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = null)
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onPlayNext()
+                            },
+                        )
+                    }
                     if (onAddToQueue != null) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.queue_add_to_queue)) },
@@ -383,6 +412,18 @@ private fun TrackRowContent(
                             onClick = {
                                 menuExpanded = false
                                 onAddToQueue()
+                            },
+                        )
+                    }
+                    if (onStartInstantMix != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.track_start_instant_mix)) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.GraphicEq, contentDescription = null)
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onStartInstantMix()
                             },
                         )
                     }
@@ -584,6 +625,7 @@ fun CollectionDetailHeader(
     onShuffleClick: () -> Unit,
     modifier: Modifier = Modifier,
     onSubtitleClick: (() -> Unit)? = null,
+    onArtworkClick: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -591,14 +633,36 @@ fun CollectionDetailHeader(
             .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ArtworkCard(
-            imageUrl = artworkUrl,
-            contentDescription = title,
-            shape = if (isCircularArtwork) CircleShape else MaterialTheme.shapes.medium,
-            fallbackIcon = if (isCircularArtwork) Icons.Rounded.Person else Icons.Rounded.Album,
-            fallbackIconSize = 64.dp,
-            modifier = Modifier.size(220.dp),
-        )
+        Box(contentAlignment = Alignment.BottomEnd) {
+            ArtworkCard(
+                imageUrl = artworkUrl,
+                contentDescription = title,
+                shape = if (isCircularArtwork) CircleShape else MaterialTheme.shapes.medium,
+                fallbackIcon = if (isCircularArtwork) Icons.Rounded.Person else Icons.Rounded.Album,
+                fallbackIconSize = 64.dp,
+                modifier = Modifier.size(220.dp),
+                onClick = onArtworkClick,
+            )
+            if (onArtworkClick != null) {
+                Box(
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .size(30.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f),
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ZoomIn,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(20.dp))
         Text(
             text = title,

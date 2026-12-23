@@ -16,6 +16,7 @@ data class SmartMixDestination(
     val mixType: String,
     val seedId: String? = null,
     val seedName: String? = null,
+    val seedKind: String? = null,
 )
 
 @Serializable

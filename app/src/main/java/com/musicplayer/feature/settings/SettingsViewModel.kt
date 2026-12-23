@@ -6,6 +6,7 @@ import com.musicplayer.core.common.AppResult
 import com.musicplayer.core.database.dao.PlaylistDao
 import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.datastore.WireGuardConfigStore
+import com.musicplayer.core.model.AppThemeMode
 import com.musicplayer.core.model.AuthSession
 import com.musicplayer.core.model.BitPerfectStatus
 import com.musicplayer.core.model.CellularBitrateCap
@@ -118,6 +119,12 @@ class SettingsViewModel @Inject constructor(
     fun onToggleLeftHandedMode(enabled: Boolean) {
         viewModelScope.launch {
             preferencesDataStore.setLeftHandedMode(enabled)
+        }
+    }
+
+    fun onSelectAppearanceMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            preferencesDataStore.setAppearanceMode(mode)
         }
     }
 

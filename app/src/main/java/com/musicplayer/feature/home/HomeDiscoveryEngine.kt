@@ -469,6 +469,78 @@ object HomeDiscoveryEngine {
         return matched.sortedBy { it.id }.shuffled(rng).take(limit)
     }
 
+    /**
+     * Offline/local fallback for Jellyfin Instant Mix seeded from a track, album, artist,
+     * playlist, or genre. Blends seed-related tracks, genre/era neighbors, and library
+     * favorites deterministically per refresh nonce.
+     */
+    fun buildLocalInstantMixTracks(
+        tracks: List<Track>,
+        seedKind: InstantMixSeedKind,
+        seedId: String?,
+        seedName: String? = null,
+        refreshNonce: Long = 0L,
+        limit: Int = MIX_TRACK_LIMIT,
+    ): List<Track> {
+        if (tracks.isEmpty() || limit <= 0) return emptyList()
+        val rng = Random(DaylistGenerator.fnv1a64("instant_mix:${seedKind.name}:${seedId.orEmpty()}:$refreshNonce"))
+        if (seedId.isNullOrBlank()) {
+            return tracks.sortedBy { it.id }.shuffled(rng).take(limit)
+        }
+        val seedTracks = when (seedKind) {
+            InstantMixSeedKind.ARTIST -> tracks.filter {
+                it.artistId == seedId || it.resolvedArtists.any { artist -> artist.id == seedId }
+            }
+            InstantMixSeedKind.TRACK -> listOfNotNull(tracks.firstOrNull { it.id == seedId })
+            InstantMixSeedKind.ALBUM -> tracks.filter { it.albumId == seedId }
+            InstantMixSeedKind.PLAYLIST -> emptyList()
+            InstantMixSeedKind.GENRE -> tracks.filter { track ->
+                track.genres.any { it.equals(seedName, ignoreCase = true) }
+            }
+        }
+        if (seedTracks.isEmpty()) {
+            return tracks.sortedBy { it.id }.shuffled(rng).take(limit)
+        }
+
+        val seedArtistIds = buildSet {
+            seedTracks.forEach { track ->
+                track.artistId?.let(::add)
+                track.resolvedArtists.forEach { artist -> add(artist.id) }
+            }
+            if (seedKind == InstantMixSeedKind.ARTIST) add(seedId)
+        }
+        val seedGenres = seedTracks.flatMap { it.genres }.map { it.lowercase() }.toSet()
+        val seedDecade = seedTracks.mapNotNull { it.year }.firstOrNull()?.let { (it / 10) * 10 }
+
+        val primary = mutableListOf<Track>()
+        val secondary = mutableListOf<Track>()
+        val remainder = mutableListOf<Track>()
+        for (track in tracks) {
+            val matchesGenre = seedGenres.isNotEmpty() && track.genres.any { it.lowercase() in seedGenres }
+            val matchesArtist = seedArtistIds.isNotEmpty() &&
+                (track.artistId in seedArtistIds || track.resolvedArtists.any { it.id in seedArtistIds })
+            val matchesDecade = seedDecade != null && track.year != null && (track.year / 10) * 10 == seedDecade
+            when {
+                matchesGenre || matchesArtist -> primary += track
+                matchesDecade || track.isFavorite || track.playCount > 0 -> secondary += track
+                else -> remainder += track
+            }
+        }
+
+        val picked = LinkedHashMap<String, Track>(limit)
+        fun append(source: List<Track>, maxCount: Int) {
+            source.sortedBy { it.id }.shuffled(rng).take(maxCount).forEach { track ->
+                if (picked.size < limit) picked.putIfAbsent(track.id, track)
+            }
+        }
+        append(seedTracks, 14)
+        append(primary, 20)
+        append(secondary, 15)
+        append(remainder, limit)
+        if (picked.size < limit) append(tracks, limit)
+        return picked.values.toList().shuffled(rng).take(limit)
+    }
+
     fun buildMoreFromArtistsYouLove(
         albums: List<Album>,
         allTracks: List<Track>,
