@@ -101,6 +101,7 @@
 
     <string name="detail_not_found_title">Item not found</string>
     <string name="detail_not_found_subtitle">Try refreshing your Jellyfin library.</string>
+    <string name="album_disc_header">Disc %1$d</string>
     <string name="playlist_label">Playlist</string>
     <string name="playlist_empty_title">Empty playlist</string>
     <string name="playlist_empty_subtitle">This Jellyfin playlist does not contain any tracks yet.</string>
