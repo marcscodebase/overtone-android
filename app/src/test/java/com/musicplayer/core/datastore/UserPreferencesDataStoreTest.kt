@@ -47,6 +47,7 @@ class UserPreferencesDataStoreTest {
         assertTrue(prefs.selectedMusicLibraryIds.isEmpty())
         assertTrue(prefs.recentSearches.isEmpty())
         assertEquals(AppThemeMode.SYSTEM, prefs.appearanceMode)
+        assertFalse(prefs.backgroundLyricsIndexingEnabled)
     }
 
     @Test
@@ -100,6 +101,9 @@ class UserPreferencesDataStoreTest {
 
         store.setAppearanceMode(AppThemeMode.DARK)
         assertEquals(AppThemeMode.DARK, store.userPreferences.first().appearanceMode)
+
+        store.setBackgroundLyricsIndexingEnabled(true)
+        assertTrue(store.userPreferences.first().backgroundLyricsIndexingEnabled)
     }
 
     @Test

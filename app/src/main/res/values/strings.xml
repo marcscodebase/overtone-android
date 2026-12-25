@@ -98,6 +98,17 @@
     <string name="search_history_title">Recent searches</string>
     <string name="search_history_clear_all">Clear all</string>
     <string name="search_history_remove">Remove \"%1$s\" from search history</string>
+    <string name="search_filter_all">All</string>
+    <string name="search_filter_lyrics">Lyrics</string>
+    <string name="search_top_result_title">Top result</string>
+    <string name="search_result_type_song">Song</string>
+    <string name="search_result_type_album">Album</string>
+    <string name="search_result_type_artist">Artist</string>
+    <string name="search_result_type_playlist">Playlist</string>
+    <string name="search_result_album_count">%1$d albums</string>
+    <string name="search_result_song_count">%1$d songs</string>
+    <string name="search_lyrics_section">Lyrics</string>
+    <string name="search_lyrics_badge">Lyrics</string>
 
     <string name="detail_not_found_title">Item not found</string>
     <string name="detail_not_found_subtitle">Try refreshing your Jellyfin library.</string>
@@ -321,5 +332,15 @@
     <string name="auth_hide_password">Hide password</string>
     <string name="settings_sign_out_title">Sign out of Jellyfin?</string>
     <string name="settings_sign_out_message">Playback will stop and your local library cache will be cleared. Music files in Music/ will remain on your device.</string>
+    <string name="settings_search_indexing_title">Search &amp; Lyrics Indexing</string>
+    <string name="settings_lyrics_indexing_switch">Index lyrics for search (Wi-Fi only)</string>
+    <string name="settings_lyrics_indexing_subtitle">Fetch and index lyrics in the background so you can search by song lyrics.</string>
+    <string name="settings_lyrics_indexing_progress">%1$d / %2$d songs indexed</string>
+    <string name="settings_lyrics_indexing_paused_network">Paused — waiting for Wi-Fi</string>
+    <string name="settings_lyrics_indexing_pause">Pause</string>
+    <string name="settings_lyrics_indexing_index_now">Index now</string>
+    <string name="settings_lyrics_indexing_clear">Clear index</string>
+    <string name="settings_lyrics_indexing_clear_title">Clear lyrics index?</string>
+    <string name="settings_lyrics_indexing_clear_message">This removes cached lyrics from the search index. Your Jellyfin library and downloaded music files are not affected.</string>
     <string name="settings_about_version">Overtone %1$s (%2$d) • GPL-3.0-or-later</string>
 </resources>

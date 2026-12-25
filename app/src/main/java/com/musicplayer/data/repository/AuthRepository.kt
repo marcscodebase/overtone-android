@@ -68,6 +68,7 @@ class JellyfinAuthRepository @Inject constructor(
     private val preferencesDataStore: UserPreferencesDataStore,
     private val wireGuardTunnelManager: WireGuardTunnelManager,
     private val lyricsRepository: LyricsRepository,
+    private val lyricsIndexer: LyricsIndexer,
     private val audioStreamCache: AudioStreamCache,
     private val database: MusicPlayerDatabase,
     @param:Dispatcher(AppDispatcher.IO) private val ioDispatcher: CoroutineDispatcher,
@@ -84,6 +85,7 @@ class JellyfinAuthRepository @Inject constructor(
             clientProvider.clear()
             return@withContext null
         }
+        lyricsIndexer.resumeIfEnabled()
         saved
     }
 
@@ -221,6 +223,7 @@ class JellyfinAuthRepository @Inject constructor(
             clientProvider.configure(baseUrl = session.serverUrl, accessToken = session.accessToken)
             preferencesDataStore.setSelectedMusicLibraryIds(libraryIds)
             authSessionStore.saveSession(session)
+            lyricsIndexer.resumeIfEnabled()
         }
 
     override suspend fun logout() = withContext(ioDispatcher) {
@@ -231,6 +234,7 @@ class JellyfinAuthRepository @Inject constructor(
             workManager.cancelAllWorkByTag(PlaylistSyncWorker.TAG_PLAYLIST_SYNC)
             workManager.cancelAllWorkByTag(LibrarySyncWorker.TAG_LIBRARY_SYNC)
         }
+        lyricsIndexer.stopAndAwait()
         lyricsRepository.clearCache()
         audioStreamCache.clearCache()
         wireGuardTunnelManager.clearPendingServerUrl()
@@ -238,6 +242,7 @@ class JellyfinAuthRepository @Inject constructor(
         clientProvider.clear()
         preferencesDataStore.setSelectedMusicLibraryIds(emptySet())
         database.clearAllTables()
+        lyricsIndexer.refreshCounts()
     }
 
     private suspend inline fun <T> runJellyfinCall(block: () -> T): AppResult<T> {

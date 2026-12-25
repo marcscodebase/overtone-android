@@ -2,6 +2,8 @@ package com.musicplayer.core.database.entity
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Fts4
+import androidx.room.FtsOptions
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.musicplayer.core.model.DownloadOwnerType
@@ -174,7 +176,15 @@ data class PendingSyncActionEntity(
 data class LyricsCacheEntity(
     @PrimaryKey val trackId: String,
     val lyricsJson: String? = null,
+    val plainText: String? = null,
     val isSynced: Boolean = false,
     val source: String = "JELLYFIN",
     val cachedAt: Long,
+)
+
+@Fts4(tokenizer = FtsOptions.TOKENIZER_UNICODE61)
+@Entity(tableName = "lyrics_fts")
+data class LyricsFtsEntity(
+    val trackId: String,
+    val plainText: String,
 )
