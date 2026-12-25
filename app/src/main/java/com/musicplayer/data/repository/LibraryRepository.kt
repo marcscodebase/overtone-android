@@ -7,6 +7,7 @@ import com.musicplayer.core.common.Dispatcher
 import com.musicplayer.core.database.dao.AlbumDao
 import com.musicplayer.core.database.dao.ArtistDao
 import com.musicplayer.core.database.dao.DownloadDao
+import com.musicplayer.core.database.dao.LyricsCacheDao
 import com.musicplayer.core.database.dao.PlaylistDao
 import com.musicplayer.core.database.dao.TrackDao
 import com.musicplayer.core.database.entity.DownloadRecordEntity
@@ -21,10 +22,14 @@ import com.musicplayer.core.model.InstantMixSeedKind
 import com.musicplayer.core.model.Playlist
 import com.musicplayer.core.model.PlaylistFolderCodec
 import com.musicplayer.core.model.SearchResults
+import com.musicplayer.core.model.SearchTopResult
 import com.musicplayer.core.model.Track
 import com.musicplayer.core.network.JellyfinClientProvider
 import com.musicplayer.core.network.NetworkMonitor
 import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
+import com.musicplayer.core.search.LyricsFtsHit
+import com.musicplayer.core.search.SearchTextNormalizer
+import com.musicplayer.core.search.SmartSearchEngine
 import com.musicplayer.data.local.MediaStoreReconciler
 import com.musicplayer.data.remote.JellyfinArtworkUrlBuilder
 import com.musicplayer.data.remote.JellyfinMappers
@@ -98,6 +103,12 @@ interface LibraryRepository {
         downloadedOnly: Boolean = false,
     ): List<Track>
 
+    /** Resolves album tracks locally, or fetches them from Jellyfin when needed for playback. */
+    suspend fun getPlayableTracksForAlbum(albumId: String): List<Track> = emptyList()
+
+    /** Resolves playlist tracks locally, or fetches them from Jellyfin when needed for playback. */
+    suspend fun getPlayableTracksForPlaylist(playlistId: String): List<Track> = emptyList()
+
     suspend fun getInstantMix(
         seedKind: InstantMixSeedKind,
         seedId: String? = null,
@@ -128,6 +139,8 @@ class JellyfinLibraryRepository @Inject constructor(
     private val artistDao: ArtistDao,
     private val playlistDao: PlaylistDao,
     private val downloadDao: DownloadDao,
+    private val lyricsCacheDao: LyricsCacheDao,
+    private val lyricsRepository: LyricsRepository,
     private val mediaStoreReconciler: MediaStoreReconciler,
     @param:Dispatcher(AppDispatcher.IO) private val ioDispatcher: CoroutineDispatcher,
 ) : LibraryRepository {
@@ -375,6 +388,109 @@ class JellyfinLibraryRepository @Inject constructor(
             )
         }
     }
+
+    override suspend fun getPlayableTracksForAlbum(albumId: String): List<Track> =
+        withContext(ioDispatcher) {
+            val localEntities = trackDao.getByAlbum(albumId)
+            val completedDownloads = downloadDao.getCompletedRecords().associateBy { it.trackId }
+            if (localEntities.isNotEmpty()) {
+                return@withContext localEntities.map { entity ->
+                    entity.toDomain(
+                        artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
+                        downloadRecord = completedDownloads[entity.id],
+                    )
+                }
+            }
+
+            val prefs = preferencesDataStore.userPreferences.first()
+            val offline = prefs.offlineModeEnabled || !networkMonitor.networkState.value.isConnected
+            if (offline) return@withContext emptyList()
+            val session = authSessionStore.getSession() ?: return@withContext emptyList()
+            val userUuid = runCatching { UUID.fromString(session.userId) }.getOrNull()
+                ?: return@withContext emptyList()
+            val albumUuid = runCatching { UUID.fromString(albumId) }.getOrNull()
+                ?: return@withContext emptyList()
+
+            try {
+                wireGuardTunnelManager.awaitRoutingSettled(WG_ROUTE_AWAIT_MS)
+                val api = clientProvider.getClient()
+                val items = api.itemsApi.getItems(
+                    userId = userUuid,
+                    albumIds = listOf(albumUuid),
+                    recursive = true,
+                    includeItemTypes = listOf(BaseItemKind.AUDIO),
+                    fields = listOf(
+                        ItemFields.MEDIA_SOURCES,
+                        ItemFields.DATE_CREATED,
+                        ItemFields.GENRES,
+                    ),
+                    limit = 200,
+                ).content.items.orEmpty()
+                items.map(JellyfinMappers::toTrackEntity)
+                    .map { entity ->
+                        entity.toDomain(
+                            artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
+                            downloadRecord = completedDownloads[entity.id],
+                        )
+                    }
+                    .sortedWith(
+                        compareBy<Track>(
+                            { it.discNumber ?: 1 },
+                            { it.trackNumber ?: 0 },
+                            { it.title.lowercase() },
+                        ),
+                    )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
+    override suspend fun getPlayableTracksForPlaylist(playlistId: String): List<Track> =
+        withContext(ioDispatcher) {
+            val normalizedId = PlaylistFolderCodec.normalizeJellyfinId(playlistId)
+            val completedDownloads = downloadDao.getCompletedRecords().associateBy { it.trackId }
+            val localEntities = playlistDao.getTracksForPlaylistOrdered(normalizedId)
+            if (localEntities.isNotEmpty()) {
+                return@withContext localEntities.map { entity ->
+                    entity.toDomain(
+                        artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
+                        downloadRecord = completedDownloads[entity.id],
+                    )
+                }
+            }
+
+            val prefs = preferencesDataStore.userPreferences.first()
+            val offline = prefs.offlineModeEnabled || !networkMonitor.networkState.value.isConnected
+            if (offline) return@withContext emptyList()
+            val session = authSessionStore.getSession() ?: return@withContext emptyList()
+            val userUuid = runCatching { UUID.fromString(session.userId) }.getOrNull()
+                ?: return@withContext emptyList()
+            val playlistUuid = runCatching { UUID.fromString(normalizedId) }.getOrNull()
+                ?: return@withContext emptyList()
+
+            try {
+                wireGuardTunnelManager.awaitRoutingSettled(WG_ROUTE_AWAIT_MS)
+                val api = clientProvider.getClient()
+                val items = api.playlistsApi.getPlaylistItems(
+                    playlistId = playlistUuid,
+                    userId = userUuid,
+                    fields = listOf(ItemFields.MEDIA_SOURCES, ItemFields.GENRES),
+                ).content.items.orEmpty()
+                items.map(JellyfinMappers::toTrackEntity)
+                    .map { entity ->
+                        entity.toDomain(
+                            artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
+                            downloadRecord = completedDownloads[entity.id],
+                        )
+                    }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
 
     override suspend fun getInstantMix(
         seedKind: InstantMixSeedKind,
@@ -825,46 +941,94 @@ class JellyfinLibraryRepository @Inject constructor(
             }
 
             val prefs = preferencesDataStore.userPreferences.first()
-            if (prefs.offlineModeEnabled || !networkMonitor.networkState.value.isConnected) {
-                return@withContext AppResult.Success(searchLocal(trimmed, isOfflineFallback = true))
+            val offline = prefs.offlineModeEnabled || !networkMonitor.networkState.value.isConnected
+            val allTrackEntities = trackDao.getAllSnapshot()
+            val localResults = searchLocal(
+                query = trimmed,
+                allTrackEntities = allTrackEntities,
+                isOfflineFallback = offline,
+            )
+            if (offline) {
+                return@withContext AppResult.Success(localResults)
+            }
+
+            val localTotalHits = localResults.tracks.size +
+                localResults.albums.size +
+                localResults.artists.size +
+                localResults.playlists.size +
+                localResults.lyricMatches.size
+            if (allTrackEntities.isNotEmpty() && localTotalHits >= 5) {
+                return@withContext AppResult.Success(localResults)
             }
 
             val session = authSessionStore.getSession()
-                ?: return@withContext AppResult.Success(searchLocal(trimmed, isOfflineFallback = true))
+                ?: return@withContext AppResult.Success(
+                    searchLocal(
+                        query = trimmed,
+                        allTrackEntities = allTrackEntities,
+                        isOfflineFallback = true,
+                    ),
+                )
             val userUuid = runCatching { UUID.fromString(session.userId) }.getOrNull()
+                ?: return@withContext AppResult.Success(
+                    searchLocal(
+                        query = trimmed,
+                        allTrackEntities = allTrackEntities,
+                        isOfflineFallback = true,
+                    ),
+                )
 
             try {
                 val api = clientProvider.getClient()
-                val response = api.itemsApi.getItems(
-                    userId = userUuid,
-                    searchTerm = trimmed,
-                    recursive = true,
-                    includeItemTypes = listOf(
-                        BaseItemKind.AUDIO,
-                        BaseItemKind.MUSIC_ALBUM,
-                        BaseItemKind.MUSIC_ARTIST,
-                        BaseItemKind.PLAYLIST,
-                    ),
-                    fields = listOf(
-                        ItemFields.MEDIA_SOURCES,
-                        ItemFields.DATE_CREATED,
-                        ItemFields.TAGS,
-                        ItemFields.GENRES,
-                    ),
-                    limit = SEARCH_LIMIT,
-                ).content.items.orEmpty()
+                val parentIds = resolveParentIds(prefs.selectedMusicLibraryIds)
+                val includeItemTypes = listOf(
+                    BaseItemKind.AUDIO,
+                    BaseItemKind.MUSIC_ALBUM,
+                    BaseItemKind.MUSIC_ARTIST,
+                    BaseItemKind.PLAYLIST,
+                )
+                val fields = listOf(
+                    ItemFields.MEDIA_SOURCES,
+                    ItemFields.DATE_CREATED,
+                    ItemFields.TAGS,
+                    ItemFields.GENRES,
+                )
+                val response = mutableListOf<org.jellyfin.sdk.model.api.BaseItemDto>()
+                if (parentIds.size == 1) {
+                    response += api.itemsApi.getItems(
+                        userId = userUuid,
+                        parentId = parentIds.first(),
+                        searchTerm = trimmed,
+                        recursive = true,
+                        includeItemTypes = includeItemTypes,
+                        fields = fields,
+                        limit = SEARCH_LIMIT,
+                    ).content.items.orEmpty()
+                } else {
+                    for (parentId in parentIds) {
+                        response += api.itemsApi.getItems(
+                            userId = userUuid,
+                            parentId = parentId,
+                            searchTerm = trimmed,
+                            recursive = true,
+                            includeItemTypes = includeItemTypes,
+                            fields = fields,
+                            limit = SEARCH_LIMIT,
+                        ).content.items.orEmpty()
+                    }
+                }
 
                 val downloads = downloadsByTrackId.first()
-                val tracks = mutableListOf<Track>()
-                val albums = mutableListOf<Album>()
-                val artists = mutableListOf<Artist>()
-                val playlists = mutableListOf<Playlist>()
+                val remoteTracks = mutableListOf<Track>()
+                val remoteAlbums = mutableListOf<Album>()
+                val remoteArtists = mutableListOf<Artist>()
+                val remotePlaylists = mutableListOf<Playlist>()
 
                 response.forEach { dto ->
                     when (dto.type) {
                         BaseItemKind.AUDIO -> {
                             val entity = JellyfinMappers.toTrackEntity(dto)
-                            tracks += entity.toDomain(
+                            remoteTracks += entity.toDomain(
                                 artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                                 downloadRecord = downloads[entity.id],
                             )
@@ -872,21 +1036,21 @@ class JellyfinLibraryRepository @Inject constructor(
 
                         BaseItemKind.MUSIC_ALBUM -> {
                             val entity = JellyfinMappers.toAlbumEntity(dto)
-                            albums += entity.toDomain(
+                            remoteAlbums += entity.toDomain(
                                 artworkUrlBuilder.buildItemImageUrl(entity.id, entity.primaryImageTag),
                             )
                         }
 
                         BaseItemKind.MUSIC_ARTIST -> {
                             val entity = JellyfinMappers.toArtistEntity(dto)
-                            artists += entity.toDomain(
+                            remoteArtists += entity.toDomain(
                                 artworkUrlBuilder.buildItemImageUrl(entity.id, entity.primaryImageTag),
                             )
                         }
 
                         BaseItemKind.PLAYLIST -> {
                             val entity = JellyfinMappers.toPlaylistEntity(dto)
-                            playlists += entity.toDomain(
+                            remotePlaylists += entity.toDomain(
                                 artworkUrlBuilder.buildItemImageUrl(entity.id, entity.primaryImageTag),
                             )
                         }
@@ -895,71 +1059,102 @@ class JellyfinLibraryRepository @Inject constructor(
                     }
                 }
 
-                // Local-only files are not known to Jellyfin, so merge them into online results.
-                val localResults = searchLocal(trimmed, isOfflineFallback = false)
-                val knownTrackIds = tracks.mapTo(HashSet()) { it.id }
-                val knownAlbumIds = albums.mapTo(HashSet()) { it.id }
-                val knownArtistIds = artists.mapTo(HashSet()) { it.id }
-                tracks += localResults.tracks.filter {
-                    it.isLocalOnly && it.id !in knownTrackIds
+                // Local fuzzy/lyrics results stay first; remote-only items are appended unseen.
+                val knownTrackIds = localResults.tracks.mapTo(HashSet()) { it.id }
+                allTrackEntities.mapTo(knownTrackIds) { it.id }
+                val knownAlbumIds = localResults.albums.mapTo(HashSet()) { it.id }
+                val knownArtistIds = localResults.artists.mapTo(HashSet()) { it.id }
+                val knownPlaylistIds = localResults.playlists.mapTo(HashSet()) { it.id }
+                val mergedTracks = localResults.tracks + remoteTracks.filterNot {
+                    it.id in knownTrackIds
                 }
-                albums += localResults.albums.filter {
-                    it.id.startsWith("local:") && it.id !in knownAlbumIds
+                val mergedAlbums = localResults.albums + remoteAlbums.filterNot {
+                    it.id in knownAlbumIds
                 }
-                artists += localResults.artists.filter {
-                    it.id.startsWith("local:") && it.id !in knownArtistIds
+                val mergedArtists = localResults.artists + remoteArtists.filterNot {
+                    it.id in knownArtistIds
                 }
+                val mergedPlaylists = localResults.playlists + remotePlaylists.filterNot {
+                    it.id in knownPlaylistIds
+                }
+                val mergedTopResult = localResults.topResult
+                    ?: mergedTracks.firstOrNull()?.let { SearchTopResult.TrackResult(it) }
+                    ?: mergedAlbums.firstOrNull()?.let { SearchTopResult.AlbumResult(it) }
+                    ?: mergedArtists.firstOrNull()?.let { SearchTopResult.ArtistResult(it) }
+                    ?: mergedPlaylists.firstOrNull()?.let { SearchTopResult.PlaylistResult(it) }
 
                 AppResult.Success(
-                    SearchResults(
-                        tracks = tracks,
-                        albums = albums,
-                        artists = artists,
-                        playlists = playlists,
+                    localResults.copy(
+                        tracks = mergedTracks,
+                        albums = mergedAlbums,
+                        artists = mergedArtists,
+                        playlists = mergedPlaylists,
                         isOfflineFallback = false,
+                        topResult = mergedTopResult,
                     ),
                 )
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Throwable) {
-                AppResult.Success(searchLocal(trimmed, isOfflineFallback = true))
+                AppResult.Success(
+                    searchLocal(
+                        query = trimmed,
+                        allTrackEntities = allTrackEntities,
+                        isOfflineFallback = true,
+                    ),
+                )
             }
         }
 
-    private suspend fun searchLocal(query: String, isOfflineFallback: Boolean): SearchResults {
+    private suspend fun searchLocal(
+        query: String,
+        allTrackEntities: List<com.musicplayer.core.database.entity.TrackEntity>,
+        isOfflineFallback: Boolean,
+    ): SearchResults {
         val downloads = downloadsByTrackId.first()
-        val matchedTracks = trackDao.search(query, limit = 30).first().map { entity ->
+        val tracks = allTrackEntities.map { entity ->
             entity.toDomain(
                 artworkUrl = artworkUrlBuilder.buildTrackArtworkUrl(entity),
                 downloadRecord = downloads[entity.id],
             )
-        }.let { tracks ->
-            if (isOfflineFallback) tracks.sortedByDescending { it.isDownloaded } else tracks
         }
-        val matchedAlbums = albumDao.observeAll().first()
-            .filter {
-                it.title.contains(query, ignoreCase = true) ||
-                    it.artistName.contains(query, ignoreCase = true)
+        val albums = albumDao.observeAll().first().map { entity ->
+            entity.toDomain(artworkUrlBuilder.buildItemImageUrl(entity.id, entity.primaryImageTag))
+        }
+        val artists = artistDao.observeAll().first().map { entity ->
+            entity.toDomain(artworkUrlBuilder.buildItemImageUrl(entity.id, entity.primaryImageTag))
+        }
+        val playlists = playlistDao.observeAll().first().map { entity ->
+            entity.toDomain(artworkUrlBuilder.buildItemImageUrl(entity.id, entity.primaryImageTag))
+        }
+        val lyricHits = try {
+            lyricsRepository.backfillLegacyPlainText()
+            val ftsQueries = SearchTextNormalizer.buildFtsQueries(query)
+            val hitsById = LinkedHashMap<String, LyricsFtsHit>()
+            for (ftsQuery in ftsQueries) {
+                for (row in lyricsCacheDao.searchLyricsFts(ftsQuery, limit = 40)) {
+                    val existing = hitsById[row.trackId]
+                    if (existing == null || row.plainText.length > existing.plainText.length) {
+                        hitsById[row.trackId] = LyricsFtsHit(
+                            trackId = row.trackId,
+                            plainText = row.plainText,
+                        )
+                    }
+                }
             }
-            .take(15)
-            .map { it.toDomain(artworkUrlBuilder.buildItemImageUrl(it.id, it.primaryImageTag)) }
-        val matchedArtists = artistDao.observeAll().first()
-            .filter { it.name.contains(query, ignoreCase = true) }
-            .take(15)
-            .map { it.toDomain(artworkUrlBuilder.buildItemImageUrl(it.id, it.primaryImageTag)) }
-        val matchedPlaylists = playlistDao.observeAll().first()
-            .filter {
-                it.name.contains(query, ignoreCase = true) ||
-                    it.folderName?.contains(query, ignoreCase = true) == true
-            }
-            .take(15)
-            .map { it.toDomain(artworkUrlBuilder.buildItemImageUrl(it.id, it.primaryImageTag)) }
-
-        return SearchResults(
-            tracks = matchedTracks,
-            albums = matchedAlbums,
-            artists = matchedArtists,
-            playlists = matchedPlaylists,
+            hitsById.values.toList()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        return SmartSearchEngine.search(
+            query = query,
+            tracks = tracks,
+            albums = albums,
+            artists = artists,
+            playlists = playlists,
+            lyricHits = lyricHits,
             isOfflineFallback = isOfflineFallback,
         )
     }

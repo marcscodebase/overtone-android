@@ -19,6 +19,8 @@ import com.musicplayer.core.model.DownloadStatus
 import com.musicplayer.core.model.LocalMediaId
 import com.musicplayer.core.model.TranscodeSource
 import com.musicplayer.core.model.TrackOrigin
+import com.musicplayer.data.repository.LyricsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
@@ -51,6 +53,7 @@ class MediaStoreReconciler @Inject constructor(
     private val albumDao: AlbumDao,
     private val artistDao: ArtistDao,
     private val mediaStoreAudioWriter: MediaStoreAudioWriter,
+    private val lyricsRepository: LyricsRepository,
     @param:Dispatcher(AppDispatcher.IO) private val ioDispatcher: CoroutineDispatcher,
 ) {
     @Volatile
@@ -220,6 +223,7 @@ class MediaStoreReconciler @Inject constructor(
 
         // 2. Adopt local copies for Jellyfin tracks (and de-duplicate only app-managed files)
         val jellyfinTracksById = jellyfinTracks.associateBy { it.id }
+        val indexCandidates = mutableListOf<Pair<String, String>>()
         var deduplicatedCount = 0
         for ((trackId, candidates) in matchedByTrackId) {
             jellyfinTracksById[trackId] ?: continue
@@ -298,6 +302,7 @@ class MediaStoreReconciler @Inject constructor(
                     adoptedCount++
                 }
             }
+            indexCandidates += trackId to canonical.contentUri
         }
 
         // 3. Persist local-only tracks and their synthetic albums/artists
@@ -312,11 +317,29 @@ class MediaStoreReconciler @Inject constructor(
             if (localAlbums.isNotEmpty()) albumDao.upsertAll(localAlbums)
             if (localArtists.isNotEmpty()) artistDao.upsertAll(localArtists)
 
-            pruneLocalRows(
+            val removedLocal = pruneLocalRows(
                 seenTrackIds = seenLocalTrackIds,
                 seenAlbumIds = localAlbums.mapTo(HashSet()) { it.id },
                 seenArtistIds = localArtists.mapTo(HashSet()) { it.id },
             )
+            seenLocalTracks.values.forEach { track ->
+                val uri = track.localUri
+                if (!uri.isNullOrBlank()) {
+                    indexCandidates += track.id to uri
+                }
+            }
+            removedLocal
+        }
+
+        // Best-effort embedded lyrics indexing for local/reconciled files.
+        for ((trackId, contentUri) in indexCandidates) {
+            try {
+                lyricsRepository.indexEmbeddedLyrics(trackId, contentUri)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Best effort only.
+            }
         }
 
         ReconcileResult(

@@ -149,7 +149,14 @@ data class SearchResults(
     val artists: List<Artist> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val isOfflineFallback: Boolean = false,
+    val topResult: SearchTopResult? = null,
+    val lyricMatches: List<LyricSearchMatch> = emptyList(),
+    val trackMatchReasons: Map<String, SearchMatchInfo> = emptyMap(),
 ) {
     val isEmpty: Boolean
-        get() = tracks.isEmpty() && albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()
+        get() = tracks.isEmpty() &&
+            albums.isEmpty() &&
+            artists.isEmpty() &&
+            playlists.isEmpty() &&
+            lyricMatches.isEmpty()
 }

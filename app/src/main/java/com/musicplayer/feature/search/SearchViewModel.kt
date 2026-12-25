@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.musicplayer.core.common.AppResult
 import com.musicplayer.core.datastore.UserPreferencesDataStore
+import com.musicplayer.core.model.SearchFilterScope
 import com.musicplayer.core.model.SearchResults
+import com.musicplayer.core.model.SearchTopResult
 import com.musicplayer.core.model.Track
 import com.musicplayer.core.network.OfflineStateProvider
 import com.musicplayer.core.network.OfflineStatus
@@ -19,7 +21,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -32,6 +36,7 @@ data class SearchUiState(
     val offlineStatus: OfflineStatus = OfflineStatus(),
     val errorMessage: String? = null,
     val recentSearches: List<String> = emptyList(),
+    val selectedFilter: SearchFilterScope = SearchFilterScope.ALL,
 ) {
     val isOffline: Boolean get() = offlineStatus.isOffline
 }
@@ -47,13 +52,18 @@ class SearchViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val queryFlow = MutableStateFlow("")
+    private val searchTrigger = MutableStateFlow(0)
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     init {
         viewModelScope.launch {
             offlineStateProvider.offlineStatus.collectLatest { status ->
+                val wasOffline = _uiState.value.offlineStatus.isOffline
                 _uiState.update { it.copy(offlineStatus = status) }
+                if (wasOffline != status.isOffline && _uiState.value.query.isNotBlank()) {
+                    searchTrigger.update { it + 1 }
+                }
             }
         }
         viewModelScope.launch {
@@ -73,44 +83,50 @@ class SearchViewModel @Inject constructor(
                 }
         }
 
+        val debouncedQuery = queryFlow
+            .debounce(80L)
+            .distinctUntilChanged()
+        val manualSearchRequests = searchTrigger
+            .drop(1)
+            .map { queryFlow.value }
         viewModelScope.launch {
-            queryFlow
-                .debounce(300L)
-                .distinctUntilChanged()
-                .collectLatest { query ->
-                    if (query.isBlank()) {
-                        _uiState.update {
-                            it.copy(
-                                isSearching = false,
-                                results = SearchResults(),
-                                errorMessage = null,
-                            )
-                        }
-                        return@collectLatest
-                    }
+            merge(debouncedQuery, manualSearchRequests)
+                .collectLatest { query -> performSearch(query) }
+        }
+    }
 
-                    _uiState.update { it.copy(isSearching = true, errorMessage = null) }
-                    when (val result = libraryRepository.search(query)) {
-                        is AppResult.Success -> {
-                            _uiState.update {
-                                it.copy(
-                                    isSearching = false,
-                                    results = result.data,
-                                    errorMessage = null,
-                                )
-                            }
-                        }
+    private suspend fun performSearch(query: String) {
+        if (query.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    isSearching = false,
+                    results = SearchResults(),
+                    errorMessage = null,
+                )
+            }
+            return
+        }
 
-                        is AppResult.Error -> {
-                            _uiState.update {
-                                it.copy(
-                                    isSearching = false,
-                                    errorMessage = result.error.message,
-                                )
-                            }
-                        }
-                    }
+        _uiState.update { it.copy(isSearching = true, errorMessage = null) }
+        when (val result = libraryRepository.search(query)) {
+            is AppResult.Success -> {
+                _uiState.update {
+                    it.copy(
+                        isSearching = false,
+                        results = result.data,
+                        errorMessage = null,
+                    )
                 }
+            }
+
+            is AppResult.Error -> {
+                _uiState.update {
+                    it.copy(
+                        isSearching = false,
+                        errorMessage = result.error.message,
+                    )
+                }
+            }
         }
     }
 
@@ -121,6 +137,10 @@ class SearchViewModel @Inject constructor(
 
     fun onClearQuery() {
         onQueryChanged("")
+    }
+
+    fun onFilterSelected(scope: SearchFilterScope) {
+        _uiState.update { it.copy(selectedFilter = scope) }
     }
 
     fun onSearchSubmitted() {
@@ -163,6 +183,40 @@ class SearchViewModel @Inject constructor(
     }
 
     fun onPlayNext(track: Track) = playbackController.playNext(track)
+
+    fun onPlayTopResult(result: SearchTopResult) {
+        rememberCurrentQuery()
+        when (result) {
+            is SearchTopResult.TrackResult -> onPlayTrack(listOf(result.track), 0)
+            is SearchTopResult.AlbumResult -> viewModelScope.launch {
+                val isOffline = uiState.value.isOffline
+                val tracks = libraryRepository.getPlayableTracksForAlbum(result.album.id)
+                val playable = if (isOffline) tracks.filter { it.isDownloaded } else tracks
+                if (playable.isNotEmpty()) {
+                    playbackController.playTracks(
+                        tracks = playable,
+                        startIndex = 0,
+                        contextLabel = result.album.title,
+                    )
+                }
+            }
+
+            is SearchTopResult.PlaylistResult -> viewModelScope.launch {
+                val isOffline = uiState.value.isOffline
+                val tracks = libraryRepository.getPlayableTracksForPlaylist(result.playlist.id)
+                val playable = if (isOffline) tracks.filter { it.isDownloaded } else tracks
+                if (playable.isNotEmpty()) {
+                    playbackController.playTracks(
+                        tracks = playable,
+                        startIndex = 0,
+                        contextLabel = result.playlist.name,
+                    )
+                }
+            }
+
+            is SearchTopResult.ArtistResult -> Unit
+        }
+    }
 
     fun onAddToQueue(track: Track) = playbackController.addToQueue(track)
 

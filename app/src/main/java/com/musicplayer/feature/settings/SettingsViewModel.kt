@@ -11,6 +11,7 @@ import com.musicplayer.core.model.AuthSession
 import com.musicplayer.core.model.BitPerfectStatus
 import com.musicplayer.core.model.CellularBitrateCap
 import com.musicplayer.core.model.DownloadQuality
+import com.musicplayer.core.model.LyricsIndexProgress
 import com.musicplayer.core.model.Mp3Bitrate
 import com.musicplayer.core.model.ReplayGainMode
 import com.musicplayer.core.model.UserPreferences
@@ -20,6 +21,7 @@ import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
 import com.musicplayer.data.repository.AuthRepository
 import com.musicplayer.data.repository.DownloadRepository
 import com.musicplayer.data.repository.LibraryRepository
+import com.musicplayer.data.repository.LyricsIndexer
 import com.musicplayer.data.repository.SyncRepository
 import com.musicplayer.data.worker.OfflineSyncScheduler
 import com.musicplayer.data.worker.PlaylistSyncScheduler
@@ -45,6 +47,7 @@ data class SettingsUiState(
     val pendingSyncCount: Int = 0,
     val isSyncing: Boolean = false,
     val statusMessage: String? = null,
+    val lyricsIndexProgress: LyricsIndexProgress = LyricsIndexProgress(),
 )
 
 @HiltViewModel
@@ -61,6 +64,7 @@ class SettingsViewModel @Inject constructor(
     wireGuardTunnelManager: WireGuardTunnelManager,
     usbBitPerfectController: UsbBitPerfectController,
     private val playbackController: PlaybackController,
+    private val lyricsIndexer: LyricsIndexer,
 ) : ViewModel() {
 
     private val isSyncing = MutableStateFlow(false)
@@ -80,13 +84,19 @@ class SettingsViewModel @Inject constructor(
         usbBitPerfectController.status,
     ) { cfg, runtime, bitPerfect -> Triple(cfg, runtime, bitPerfect) }
 
+    private val syncMetaAndLyricsProgress = combine(
+        syncMeta,
+        lyricsIndexer.progress,
+    ) { sync, lyricsProgress -> sync to lyricsProgress }
+
     val uiState: StateFlow<SettingsUiState> = combine(
         authRepository.session,
         preferencesDataStore.userPreferences,
         downloadRepository.observeStorageSummary(),
-        syncMeta,
+        syncMetaAndLyricsProgress,
         wireGuardAndBitPerfectMeta,
-    ) { session, prefs, storage, (pendingCount, syncing, status), (wgConfig, wgStatus, bitPerfect) ->
+    ) { session, prefs, storage, (sync, lyricsProgress), (wgConfig, wgStatus, bitPerfect) ->
+        val (pendingCount, syncing, status) = sync
         SettingsUiState(
             session = session,
             preferences = prefs,
@@ -98,6 +108,7 @@ class SettingsViewModel @Inject constructor(
             pendingSyncCount = pendingCount,
             isSyncing = syncing,
             statusMessage = status,
+            lyricsIndexProgress = lyricsProgress,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -106,6 +117,10 @@ class SettingsViewModel @Inject constructor(
             bitPerfectStatus = BitPerfectStatus(isSupportedByOs = usbBitPerfectController.isSupportedByOs),
         ),
     )
+
+    init {
+        lyricsIndexer.refreshCounts()
+    }
 
     fun onToggleOfflineMode(enabled: Boolean) {
         viewModelScope.launch {
@@ -212,8 +227,32 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun onToggleBackgroundLyricsIndexing(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesDataStore.setBackgroundLyricsIndexingEnabled(enabled)
+            if (enabled) {
+                lyricsIndexer.start()
+            } else {
+                lyricsIndexer.pause()
+            }
+        }
+    }
+
+    fun onToggleLyricsIndexer() {
+        if (lyricsIndexer.progress.value.isRunning) {
+            lyricsIndexer.pause()
+        } else {
+            lyricsIndexer.start()
+        }
+    }
+
+    fun onClearLyricsIndex() {
+        lyricsIndexer.clearIndex()
+    }
+
     fun onSignOut() {
         viewModelScope.launch {
+            lyricsIndexer.stop()
             playbackController.stopAndClear()
             authRepository.logout()
         }

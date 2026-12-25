@@ -18,6 +18,7 @@ import com.musicplayer.core.database.entity.ArtistEntity
 import com.musicplayer.core.database.entity.DownloadRecordEntity
 import com.musicplayer.core.database.entity.DownloadRefEntity
 import com.musicplayer.core.database.entity.LyricsCacheEntity
+import com.musicplayer.core.database.entity.LyricsFtsEntity
 import com.musicplayer.core.database.entity.PendingSyncActionEntity
 import com.musicplayer.core.database.entity.PlaybackQueueEntity
 import com.musicplayer.core.database.entity.PlaylistEntity
@@ -36,8 +37,9 @@ import com.musicplayer.core.database.entity.TrackEntity
         PlaybackQueueEntity::class,
         PendingSyncActionEntity::class,
         LyricsCacheEntity::class,
+        LyricsFtsEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 @TypeConverters(DatabaseConverters::class)
@@ -111,6 +113,16 @@ abstract class MusicPlayerDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE artists ADD COLUMN origin TEXT NOT NULL DEFAULT 'JELLYFIN'")
                 db.execSQL(
                     "ALTER TABLE download_records ADD COLUMN isAppManaged INTEGER NOT NULL DEFAULT 1",
+                )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE lyrics_cache ADD COLUMN plainText TEXT DEFAULT NULL")
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS `lyrics_fts` USING FTS4(" +
+                        "`trackId` TEXT NOT NULL, `plainText` TEXT NOT NULL, tokenize=unicode61)",
                 )
             }
         }

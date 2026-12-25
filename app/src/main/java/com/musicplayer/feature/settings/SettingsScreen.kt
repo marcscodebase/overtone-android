@@ -29,6 +29,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -91,6 +92,9 @@ fun SettingsRoute(
         onSetReplayGainPreampDb = viewModel::onSetReplayGainPreampDb,
         onFlushPendingSync = viewModel::onFlushPendingSync,
         onSyncLibrary = viewModel::onSyncLibrary,
+        onToggleBackgroundLyricsIndexing = viewModel::onToggleBackgroundLyricsIndexing,
+        onToggleLyricsIndexer = viewModel::onToggleLyricsIndexer,
+        onClearLyricsIndex = viewModel::onClearLyricsIndex,
         onSignOut = viewModel::onSignOut,
     )
 }
@@ -115,6 +119,9 @@ fun SettingsScreen(
     onSetReplayGainPreampDb: (Float) -> Unit,
     onFlushPendingSync: () -> Unit,
     onSyncLibrary: () -> Unit,
+    onToggleBackgroundLyricsIndexing: (Boolean) -> Unit,
+    onToggleLyricsIndexer: () -> Unit,
+    onClearLyricsIndex: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -123,6 +130,7 @@ fun SettingsScreen(
     var showDownloadQualityDialog by rememberSaveable { mutableStateOf(false) }
     var showReplayGainDialog by rememberSaveable { mutableStateOf(false) }
     var showSignOutDialog by rememberSaveable { mutableStateOf(false) }
+    var showClearLyricsDialog by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -642,6 +650,111 @@ fun SettingsScreen(
                 }
             }
 
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_search_indexing_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_lyrics_indexing_switch),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_lyrics_indexing_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = state.preferences.backgroundLyricsIndexingEnabled,
+                            onCheckedChange = onToggleBackgroundLyricsIndexing,
+                        )
+                    }
+                    HorizontalDivider()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val progress = state.lyricsIndexProgress
+                        val ratio = if (progress.eligibleCount > 0) {
+                            (progress.indexedCount.toFloat() / progress.eligibleCount.toFloat())
+                                .coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        LinearProgressIndicator(
+                            progress = { ratio },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.settings_lyrics_indexing_progress,
+                                progress.indexedCount,
+                                progress.eligibleCount,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (progress.isPausedForNetwork) {
+                            Text(
+                                text = stringResource(R.string.settings_lyrics_indexing_paused_network),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        progress.lastError?.let { error ->
+                            Text(
+                                text = error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = onToggleLyricsIndexer,
+                                enabled = progress.isRunning || progress.eligibleCount > 0,
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (progress.isRunning) {
+                                            R.string.settings_lyrics_indexing_pause
+                                        } else {
+                                            R.string.settings_lyrics_indexing_index_now
+                                        },
+                                    ),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showClearLyricsDialog = true },
+                                enabled = progress.indexedCount > 0,
+                            ) {
+                                Text(stringResource(R.string.settings_lyrics_indexing_clear))
+                            }
+                        }
+                    }
+                }
+            }
+
             FilledTonalButton(
                 onClick = onSyncLibrary,
                 enabled = !state.isSyncing,
@@ -715,6 +828,29 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSignOutDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showClearLyricsDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearLyricsDialog = false },
+            title = { Text(stringResource(R.string.settings_lyrics_indexing_clear_title)) },
+            text = { Text(stringResource(R.string.settings_lyrics_indexing_clear_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearLyricsDialog = false
+                        onClearLyricsIndex()
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_lyrics_indexing_clear))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearLyricsDialog = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },

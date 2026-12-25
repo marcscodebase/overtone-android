@@ -154,6 +154,7 @@ class DownloadWorker @AssistedInject constructor(
                             ?.equals(trackId, ignoreCase = true) == true,
                     ),
                 )
+                indexEmbeddedLyricsBestEffort(trackId, preExisting.contentUri)
                 return Result.success()
             }
 
@@ -279,6 +280,8 @@ class DownloadWorker @AssistedInject constructor(
                 mediaStoreAudioWriter.delete(previousUri)
             }
 
+            indexEmbeddedLyricsBestEffort(trackId, published.contentUri)
+
             Result.success()
         } catch (ce: CancellationException) {
             throw ce
@@ -303,6 +306,16 @@ class DownloadWorker @AssistedInject constructor(
             Result.failure()
         } finally {
             workDir.deleteRecursively()
+        }
+    }
+
+    private suspend fun indexEmbeddedLyricsBestEffort(trackId: String, contentUri: String) {
+        try {
+            lyricsRepository.indexEmbeddedLyrics(trackId, contentUri)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            // Embedded lyrics indexing is best-effort and must never fail a completed download.
         }
     }
 

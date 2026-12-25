@@ -57,6 +57,7 @@ class UserPreferencesDataStore @Inject constructor(
             leftHandedMode = prefs[KEY_LEFT_HANDED_MODE] ?: false,
             recentSearches = SearchHistoryCodec.decode(prefs[KEY_RECENT_SEARCHES]),
             appearanceMode = AppThemeMode.fromNameOrDefault(prefs[KEY_APPEARANCE_MODE]),
+            backgroundLyricsIndexingEnabled = prefs[KEY_BACKGROUND_LYRICS_INDEXING] ?: false,
         )
     }
 
@@ -158,6 +159,10 @@ class UserPreferencesDataStore @Inject constructor(
         dataStore.edit { it[KEY_APPEARANCE_MODE] = mode.name }
     }
 
+    suspend fun setBackgroundLyricsIndexingEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_BACKGROUND_LYRICS_INDEXING] = enabled }
+    }
+
     suspend fun addRecentSearch(query: String) {
         if (query.isBlank()) return
         dataStore.edit { prefs ->
@@ -218,5 +223,6 @@ class UserPreferencesDataStore @Inject constructor(
         private val KEY_LEFT_HANDED_MODE = booleanPreferencesKey("left_handed_mode")
         private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         private val KEY_APPEARANCE_MODE = stringPreferencesKey("appearance_mode")
+        private val KEY_BACKGROUND_LYRICS_INDEXING = booleanPreferencesKey("background_lyrics_indexing_enabled")
     }
 }
