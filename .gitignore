@@ -33,3 +33,6 @@ Thumbs.db
 tmp/
 __pycache__/
 *.pyc
+
+# Local agent instructions
+AGENTS.md
