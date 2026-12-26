@@ -27,6 +27,7 @@ import com.musicplayer.core.model.Track
 import com.musicplayer.core.network.JellyfinClientProvider
 import com.musicplayer.core.network.NetworkMonitor
 import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
+import com.musicplayer.core.search.ArtistAlbumCountResolver
 import com.musicplayer.core.search.LyricsFtsHit
 import com.musicplayer.core.search.SearchTextNormalizer
 import com.musicplayer.core.search.SmartSearchEngine
@@ -1121,9 +1122,12 @@ class JellyfinLibraryRepository @Inject constructor(
         val albums = albumDao.observeAll().first().map { entity ->
             entity.toDomain(artworkUrlBuilder.buildItemImageUrl(entity.id, entity.primaryImageTag))
         }
-        val artists = artistDao.observeAll().first().map { entity ->
-            entity.toDomain(artworkUrlBuilder.buildItemImageUrl(entity.id, entity.primaryImageTag))
-        }
+        val artists = ArtistAlbumCountResolver.resolve(
+            artists = artistDao.observeAll().first().map { entity ->
+                entity.toDomain(artworkUrlBuilder.buildItemImageUrl(entity.id, entity.primaryImageTag))
+            },
+            albums = albums,
+        )
         val playlists = playlistDao.observeAll().first().map { entity ->
             entity.toDomain(artworkUrlBuilder.buildItemImageUrl(entity.id, entity.primaryImageTag))
         }
