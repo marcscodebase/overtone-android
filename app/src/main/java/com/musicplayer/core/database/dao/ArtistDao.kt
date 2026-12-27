@@ -49,8 +49,14 @@ interface ArtistDao {
     @Query("SELECT id FROM artists WHERE origin = 'LOCAL'")
     suspend fun getLocalIds(): List<String>
 
-    @Query("DELETE FROM artists WHERE origin = 'LOCAL' AND id NOT IN (:seenIds)")
-    suspend fun pruneLocalArtists(seenIds: List<String>)
+    @Transaction
+    suspend fun pruneLocalArtists(seenIds: List<String>) {
+        val seen = seenIds.toHashSet()
+        getLocalIds()
+            .filterNot { it in seen }
+            .chunked(500)
+            .forEach { chunk -> deleteByIds(chunk) }
+    }
 
     @Query("DELETE FROM artists")
     suspend fun clearAll()

@@ -45,6 +45,7 @@ import com.musicplayer.player.engine.ReplayGainAudioProcessor
 import com.musicplayer.player.engine.ReplayGainMath
 import com.musicplayer.player.engine.UsbBitPerfectController
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -280,8 +281,20 @@ class MusicPlaybackService : MediaLibraryService() {
         observeNetworkRecoveryForNotificationArtwork()
     }
 
-    private fun observeNetworkRecoveryForNotificationArtwork() {
+    private fun launchSafely(block: suspend CoroutineScope.() -> Unit) {
         serviceScope.launch {
+            try {
+                block()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Background observation must never terminate the playback service or app.
+            }
+        }
+    }
+
+    private fun observeNetworkRecoveryForNotificationArtwork() {
+        launchSafely {
             combine(
                 networkMonitor.networkState.map { it.isConnected }.distinctUntilChanged(),
                 wireGuardTunnelManager.routingReadyGeneration,
@@ -303,7 +316,7 @@ class MusicPlaybackService : MediaLibraryService() {
 
     @kotlin.OptIn(ExperimentalCoroutinesApi::class)
     private fun observeCurrentTrackFavoriteState() {
-        serviceScope.launch {
+        launchSafely {
             currentMediaId
                 .flatMapLatest { trackId ->
                     if (trackId.isNullOrBlank()) {
@@ -353,7 +366,7 @@ class MusicPlaybackService : MediaLibraryService() {
             listOf(buildFavoriteCommandButton(targetFavorite)),
         )
         playbackController.updateTrackFavorite(trackId, targetFavorite)
-        serviceScope.launch {
+        launchSafely {
             syncRepository.setTrackFavorite(trackId, targetFavorite)
         }
     }
@@ -394,7 +407,7 @@ class MusicPlaybackService : MediaLibraryService() {
      * `ACTION_AUDIO_BECOMING_NOISY` is delayed, missed, or arrives during transient focus loss.
      */
     private fun observeExternalOutputDisconnects() {
-        serviceScope.launch {
+        launchSafely {
             audioOutputMonitor.externalDisconnectToSpeakerEvents.collect {
                 pendingBitPerfectResume = false
                 val player = exoPlayer ?: return@collect
@@ -406,7 +419,7 @@ class MusicPlaybackService : MediaLibraryService() {
     }
 
     private fun observeReplayGainAndBitPerfectUpdates() {
-        serviceScope.launch {
+        launchSafely {
             var lastEffectiveBitPerfect: Boolean? = null
             var lastUsbActive: Boolean? = null
             val audioPrefs = preferencesDataStore.userPreferences

@@ -15,6 +15,7 @@ import com.musicplayer.player.PlaybackState
 import com.musicplayer.player.engine.AudioOutputMonitor
 import com.musicplayer.player.engine.UsbBitPerfectController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -121,7 +122,13 @@ class PlayerViewModel @Inject constructor(
                         _lyricsState.value = LyricsUiState()
                     } else {
                         _lyricsState.value = LyricsUiState(trackId = trackId, isLoading = true)
-                        val loaded = lyricsRepository.getLyrics(trackId)
+                        val loaded = try {
+                            lyricsRepository.getLyrics(trackId)
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (_: Throwable) {
+                            null
+                        }
                         _lyricsState.value = LyricsUiState(
                             trackId = trackId,
                             isLoading = false,

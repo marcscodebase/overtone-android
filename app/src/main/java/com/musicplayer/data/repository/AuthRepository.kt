@@ -96,7 +96,13 @@ class JellyfinAuthRepository @Inject constructor(
                     AppError.Validation("Enter a valid HTTP or HTTPS Jellyfin server URL"),
                 )
 
-            wireGuardTunnelManager.prepareForServerUrl(normalizedUrl)
+            try {
+                wireGuardTunnelManager.prepareForServerUrl(normalizedUrl)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // WireGuard routing preparation is best-effort; login can still proceed directly.
+            }
 
             runJellyfinCall {
                 val api = clientProvider.configure(baseUrl = normalizedUrl, accessToken = null)

@@ -16,6 +16,7 @@ import com.musicplayer.data.repository.SyncRepository
 import com.musicplayer.feature.library.LibraryCollectionSection
 import com.musicplayer.player.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -220,11 +221,17 @@ class HomeViewModel @Inject constructor(
 
     private fun fetchRemoteInstantMix(seed: InstantMixSeed) {
         viewModelScope.launch {
-            val result = libraryRepository.getInstantMix(
-                seedKind = seed.kind,
-                seedId = seed.id,
-                limit = 40,
-            )
+            val result = try {
+                libraryRepository.getInstantMix(
+                    seedKind = seed.kind,
+                    seedId = seed.id,
+                    limit = 40,
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                return@launch
+            }
             if (result.tracks.isNotEmpty() && result.fromJellyfinServer) {
                 remoteInstantMix.value = RemoteMixCache(
                     seedId = seed.id,
@@ -249,14 +256,27 @@ class HomeViewModel @Inject constructor(
             isRefreshing.value = true
             errorMessage.value = null
             lastFetchedSeedId = null
-            when (val result = libraryRepository.syncLibrary()) {
-                is AppResult.Success -> {
-                    errorMessage.value = null
-                    downloadRepository.reconcileDownloads()
+            try {
+                when (val result = libraryRepository.syncLibrary()) {
+                    is AppResult.Success -> {
+                        errorMessage.value = null
+                        try {
+                            downloadRepository.reconcileDownloads()
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (_: Throwable) {
+                            // Local media reconciliation is best-effort and must not crash the UI.
+                        }
+                    }
+                    is AppResult.Error -> errorMessage.value = result.error.message
                 }
-                is AppResult.Error -> errorMessage.value = result.error.message
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (t: Throwable) {
+                errorMessage.value = t.message ?: "Failed to sync Jellyfin library"
+            } finally {
+                isRefreshing.value = false
             }
-            isRefreshing.value = false
         }
     }
 

@@ -15,6 +15,7 @@ import com.musicplayer.data.worker.LibrarySyncScheduler
 import com.musicplayer.data.worker.OfflineSyncScheduler
 import com.musicplayer.data.worker.PlaylistSyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,58 +56,105 @@ class AppSessionViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepository.restoreSession()
-            authRepository.session.collectLatest { session ->
-                if (session != null) {
-                    _sessionState.value = AppSessionState.Authenticated(session)
-                    librarySyncScheduler.ensurePeriodicSyncScheduled()
-                    launch { runCatching { downloadRepository.reconcileDownloads() } }
-                    // Ensure the catalog is authoritative before local-only Music/ import runs.
-                    if (libraryRepository.lastFullSyncTimeMs.value == 0L) {
-                        launch { runCatching { libraryRepository.syncLibrary() } }
-                    }
+            try {
+                authRepository.restoreSession()
+                authRepository.session.collectLatest { session ->
+                    if (session != null) {
+                        _sessionState.value = AppSessionState.Authenticated(session)
+                        try {
+                            librarySyncScheduler.ensurePeriodicSyncScheduled()
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (_: Throwable) {
+                            // Periodic sync scheduling is best-effort.
+                        }
+                        launch {
+                            try {
+                                downloadRepository.reconcileDownloads()
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (_: Throwable) {
+                                // Local media reconciliation is best-effort.
+                            }
+                        }
+                        // Ensure the catalog is authoritative before local-only Music/ import runs.
+                        if (libraryRepository.lastFullSyncTimeMs.value == 0L) {
+                            launch {
+                                try {
+                                    libraryRepository.syncLibrary()
+                                } catch (cancellation: CancellationException) {
+                                    throw cancellation
+                                } catch (_: Throwable) {
+                                    // Sync failures are surfaced through the UI state.
+                                }
+                            }
+                        }
 
-                    // React to offline -> online transitions with an immediate flush + fast/full sync
-                    launch {
-                        var wasOffline = false
-                        offlineStateProvider.offlineStatus
-                            .map { it.isOffline }
-                            .distinctUntilChanged()
-                            .collect { isOffline ->
-                                if (!isOffline) {
-                                    if (wasOffline) {
+                        // React to offline -> online transitions with an immediate flush + fast/full sync
+                        launch {
+                            try {
+                                var wasOffline = false
+                                offlineStateProvider.offlineStatus
+                                    .map { it.isOffline }
+                                    .distinctUntilChanged()
+                                    .collect { isOffline ->
+                                        try {
+                                            if (!isOffline) {
+                                                if (wasOffline) {
+                                                    _artworkRetrySignal.value += 1
+                                                }
+                                                offlineSyncScheduler.scheduleFlush()
+                                                val autoSyncPlaylists = playlistDao.getAutoSyncPlaylists()
+                                                if (autoSyncPlaylists.isNotEmpty()) {
+                                                    val wifiOnly = preferencesDataStore.userPreferences.first().wifiOnlyDownloads
+                                                    playlistSyncScheduler.ensurePeriodicSyncScheduled(wifiOnly)
+                                                    playlistSyncScheduler.syncAllAutoSyncPlaylistsNow()
+                                                }
+                                                if (wasOffline) {
+                                                    launch { syncOnConnectivityOrRouteReady() }
+                                                }
+                                            }
+                                            wasOffline = isOffline
+                                        } catch (cancellation: CancellationException) {
+                                            throw cancellation
+                                        } catch (_: Throwable) {
+                                            // Keep observing connectivity even if one transition fails.
+                                        }
+                                    }
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (_: Throwable) {
+                                // Connectivity observation must never crash the app.
+                            }
+                        }
+
+                        // React whenever WireGuard or Direct-LAN routing settles (especially critical
+                        // on mobile networks after app launch or Wi-Fi <-> Cellular handoff).
+                        launch {
+                            try {
+                                wireGuardTunnelManager.routingReadyGeneration
+                                    .drop(1)
+                                    .collect {
                                         _artworkRetrySignal.value += 1
+                                        if (!offlineStateProvider.offlineStatus.value.isOffline) {
+                                            launch { syncOnConnectivityOrRouteReady() }
+                                        }
                                     }
-                                    offlineSyncScheduler.scheduleFlush()
-                                    val autoSyncPlaylists = playlistDao.getAutoSyncPlaylists()
-                                    if (autoSyncPlaylists.isNotEmpty()) {
-                                        val wifiOnly = preferencesDataStore.userPreferences.first().wifiOnlyDownloads
-                                        playlistSyncScheduler.ensurePeriodicSyncScheduled(wifiOnly)
-                                        playlistSyncScheduler.syncAllAutoSyncPlaylistsNow()
-                                    }
-                                    if (wasOffline) {
-                                        launch { syncOnConnectivityOrRouteReady() }
-                                    }
-                                }
-                                wasOffline = isOffline
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (_: Throwable) {
+                                // Routing observation must never crash the app.
                             }
+                        }
+                    } else {
+                        _sessionState.value = AppSessionState.Unauthenticated
                     }
-
-                    // React whenever WireGuard or Direct-LAN routing settles (especially critical
-                    // on mobile networks after app launch or Wi-Fi <-> Cellular handoff).
-                    launch {
-                        wireGuardTunnelManager.routingReadyGeneration
-                            .drop(1)
-                            .collect {
-                                _artworkRetrySignal.value += 1
-                                if (!offlineStateProvider.offlineStatus.value.isOffline) {
-                                    launch { syncOnConnectivityOrRouteReady() }
-                                }
-                            }
-                    }
-                } else {
-                    _sessionState.value = AppSessionState.Unauthenticated
                 }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Fall back to the unauthenticated screen instead of terminating the process.
+                _sessionState.value = AppSessionState.Unauthenticated
             }
         }
     }
@@ -121,28 +169,46 @@ class AppSessionViewModel @Inject constructor(
         if (offlineStateProvider.offlineStatus.value.isOffline) return
 
         viewModelScope.launch {
-            val lastFull = libraryRepository.lastFullSyncTimeMs.value
-            // The very first foreground pass must perform a full sync; otherwise the catalog
-            // stays partial and local Music/ import cannot safely run.
-            val isFullStale = lastFull == 0L ||
-                (System.currentTimeMillis() - lastFull) >= FULL_SYNC_STALE_MS
-            if (isFullStale) {
-                libraryRepository.syncLibrary()
-            } else {
-                libraryRepository.syncQuick(force = false)
+            try {
+                val lastFull = libraryRepository.lastFullSyncTimeMs.value
+                // The very first foreground pass must perform a full sync; otherwise the catalog
+                // stays partial and local Music/ import cannot safely run.
+                val isFullStale = lastFull == 0L ||
+                    (System.currentTimeMillis() - lastFull) >= FULL_SYNC_STALE_MS
+                if (isFullStale) {
+                    libraryRepository.syncLibrary()
+                } else {
+                    libraryRepository.syncQuick(force = false)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Foreground sync is best-effort; errors are surfaced by the UI flows.
             }
         }
     }
 
     private suspend fun syncOnConnectivityOrRouteReady() {
-        runCatching { syncRepository.flushPendingSyncActions() }
-        val lastFull = libraryRepository.lastFullSyncTimeMs.value
-        val needsFull = lastFull == 0L ||
-            (System.currentTimeMillis() - lastFull) >= FULL_SYNC_STALE_MS
-        if (needsFull) {
-            libraryRepository.syncLibrary()
-        } else {
-            libraryRepository.syncQuick(force = true)
+        try {
+            syncRepository.flushPendingSyncActions()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            // Outbox flush is retried on the next transition.
+        }
+        try {
+            val lastFull = libraryRepository.lastFullSyncTimeMs.value
+            val needsFull = lastFull == 0L ||
+                (System.currentTimeMillis() - lastFull) >= FULL_SYNC_STALE_MS
+            if (needsFull) {
+                libraryRepository.syncLibrary()
+            } else {
+                libraryRepository.syncQuick(force = true)
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            // Sync failures are surfaced through the UI state.
         }
     }
 

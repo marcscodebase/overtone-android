@@ -118,8 +118,8 @@ class MediaStoreReconciler @Inject constructor(
             val missingLocalIds = existingLocalTracks
                 .filterNot { mediaStoreAudioWriter.exists(it.localUri) }
                 .map { it.id }
-            if (missingLocalIds.isNotEmpty()) {
-                trackDao.deleteByIds(missingLocalIds)
+            missingLocalIds.chunked(SQLITE_IN_CHUNK_SIZE).forEach { chunk ->
+                trackDao.deleteByIds(chunk)
             }
             val remainingLocal = existingLocalTracks.filterNot { it.id in missingLocalIds }
             pruneLocalRows(
@@ -443,7 +443,10 @@ class MediaStoreReconciler @Inject constructor(
 
     private suspend fun mergeLocalAlbums(albums: List<AlbumEntity>): List<AlbumEntity> {
         if (albums.isEmpty()) return albums
-        val existing = albumDao.getByIds(albums.map { it.id }).associateBy { it.id }
+        val existing = albums.map { it.id }
+            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .flatMap { albumDao.getByIds(it) }
+            .associateBy { it.id }
         return albums.map { album ->
             val current = existing[album.id] ?: return@map album
             album.copy(isFavorite = false, dateAdded = current.dateAdded)
@@ -452,7 +455,10 @@ class MediaStoreReconciler @Inject constructor(
 
     private suspend fun mergeLocalArtists(artists: List<ArtistEntity>): List<ArtistEntity> {
         if (artists.isEmpty()) return artists
-        val existing = artistDao.getByIds(artists.map { it.id }).associateBy { it.id }
+        val existing = artists.map { it.id }
+            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .flatMap { artistDao.getByIds(it) }
+            .associateBy { it.id }
         return artists.map { artist ->
             val current = existing[artist.id] ?: return@map artist
             artist.copy(isFavorite = false)
@@ -537,6 +543,7 @@ class MediaStoreReconciler @Inject constructor(
     companion object {
         private const val LOCAL_SCAN_THROTTLE_MS = 10 * 60 * 1000L
         private const val MIN_VALID_FILE_BYTES = 4_096L
+        private const val SQLITE_IN_CHUNK_SIZE = 500
         private const val NO_ID = "__none__"
     }
 }

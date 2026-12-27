@@ -2,9 +2,11 @@ package com.musicplayer.feature.auth
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.musicplayer.core.common.AppError
 import com.musicplayer.core.common.AppResult
 import com.musicplayer.data.repository.AuthRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,7 +70,19 @@ class AuthViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val result = authRepository.connectToServer(rawUrl)) {
+            val result = try {
+                authRepository.connectToServer(rawUrl)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (t: Throwable) {
+                AppResult.Error(
+                    AppError.Unknown(
+                        t.message ?: "Unexpected Jellyfin error",
+                        t,
+                    ),
+                )
+            }
+            when (result) {
                 is AppResult.Success -> {
                     _uiState.update {
                         it.copy(
@@ -103,13 +117,23 @@ class AuthViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (
-                val result = authRepository.loginWithPassword(
+            val result = try {
+                authRepository.loginWithPassword(
                     serverInfo = serverInfo,
                     username = current.username,
                     password = current.password,
                 )
-            ) {
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (t: Throwable) {
+                AppResult.Error(
+                    AppError.Unknown(
+                        t.message ?: "Unexpected Jellyfin error",
+                        t,
+                    ),
+                )
+            }
+            when (result) {
                 is AppResult.Success -> onAuthenticated(result.data)
                 is AppResult.Error -> {
                     _uiState.update {
@@ -200,19 +224,50 @@ class AuthViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            authRepository.completeSignIn(session, selected)
-            _uiState.update { it.copy(isCompleted = true) }
+            try {
+                authRepository.completeSignIn(session, selected)
+                _uiState.update { it.copy(isCompleted = true) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Could not save session")
+                }
+            }
         }
     }
 
     private suspend fun onAuthenticated(session: com.musicplayer.core.model.AuthSession) {
         pendingAuthSession = session
-        when (val librariesResult = authRepository.fetchMusicLibraries(session.userId)) {
+        val librariesResult = try {
+            authRepository.fetchMusicLibraries(session.userId)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (t: Throwable) {
+            AppResult.Error(
+                AppError.Unknown(
+                    t.message ?: "Unexpected Jellyfin error",
+                    t,
+                ),
+            )
+        }
+        when (librariesResult) {
             is AppResult.Success -> {
                 val libraries = librariesResult.data
                 if (libraries.size <= 1) {
-                    authRepository.completeSignIn(session, libraries.map { it.id }.toSet())
-                    _uiState.update { it.copy(isLoading = false, isCompleted = true) }
+                    try {
+                        authRepository.completeSignIn(session, libraries.map { it.id }.toSet())
+                        _uiState.update { it.copy(isLoading = false, isCompleted = true) }
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (t: Throwable) {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = t.message ?: "Could not save session",
+                            )
+                        }
+                    }
                 } else {
                     _uiState.update {
                         it.copy(
@@ -227,8 +282,19 @@ class AuthViewModel @Inject constructor(
 
             is AppResult.Error -> {
                 // Proceed even if library discovery fails; default to all music libraries
-                authRepository.completeSignIn(session, emptySet())
-                _uiState.update { it.copy(isLoading = false, isCompleted = true) }
+                try {
+                    authRepository.completeSignIn(session, emptySet())
+                    _uiState.update { it.copy(isLoading = false, isCompleted = true) }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (t: Throwable) {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = t.message ?: "Could not save session",
+                        )
+                    }
+                }
             }
         }
     }

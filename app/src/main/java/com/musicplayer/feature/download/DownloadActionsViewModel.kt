@@ -10,6 +10,7 @@ import com.musicplayer.core.model.Track
 import com.musicplayer.core.model.UserPreferences
 import com.musicplayer.data.repository.DownloadRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -71,7 +72,14 @@ class DownloadActionsViewModel @Inject constructor(
 
     fun onReconcileDownloads() {
         viewModelScope.launch {
-            val result = downloadRepository.reconcileDownloads(forceLocalScan = true)
+            val result = try {
+                downloadRepository.reconcileDownloads(forceLocalScan = true)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                _feedbackMessages.tryEmit("Could not scan local music")
+                return@launch
+            }
             val parts = buildList {
                 if (result.importedLocalCount > 0) {
                     add(

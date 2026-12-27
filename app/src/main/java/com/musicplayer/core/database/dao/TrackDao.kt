@@ -37,8 +37,14 @@ interface TrackDao {
         }
     }
 
-    @Query("DELETE FROM tracks WHERE origin = 'LOCAL' AND id NOT IN (:seenIds)")
-    suspend fun pruneLocalTracks(seenIds: List<String>)
+    @Transaction
+    suspend fun pruneLocalTracks(seenIds: List<String>) {
+        val seen = seenIds.toHashSet()
+        getLocalIds()
+            .filterNot { it in seen }
+            .chunked(500)
+            .forEach { chunk -> deleteByIds(chunk) }
+    }
 
     @Query("SELECT * FROM tracks WHERE albumId = :albumId ORDER BY COALESCE(discNumber, 1) ASC, COALESCE(trackNumber, 0) ASC, title COLLATE NOCASE ASC")
     fun observeByAlbum(albumId: String): Flow<List<TrackEntity>>
