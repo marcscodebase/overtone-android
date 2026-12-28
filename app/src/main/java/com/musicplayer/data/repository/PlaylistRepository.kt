@@ -6,6 +6,7 @@ import com.musicplayer.core.common.AppResult
 import com.musicplayer.core.common.Dispatcher
 import com.musicplayer.core.database.dao.DownloadDao
 import com.musicplayer.core.database.dao.PlaylistDao
+import com.musicplayer.core.database.chunkedForSqlite
 import com.musicplayer.core.database.dao.TrackDao
 import com.musicplayer.core.database.entity.PlaylistEntity
 import com.musicplayer.core.database.entity.PlaylistTrackCrossRef
@@ -145,7 +146,9 @@ class JellyfinPlaylistRepository @Inject constructor(
         val userUuid = parseUuid(session.userId)
             ?: return@withContext AppResult.Error(AppError.Unauthorized("Invalid user session"))
 
-        val localInitialIds = trackDao.getByIds(initialTrackIds)
+        val localInitialIds = initialTrackIds
+            .chunkedForSqlite()
+            .flatMap { trackDao.getByIds(it) }
             .filter { it.origin == TrackOrigin.LOCAL }
             .mapTo(HashSet()) { it.id }
         val addableInitialIds = initialTrackIds.filterNot { it in localInitialIds }
@@ -368,7 +371,9 @@ class JellyfinPlaylistRepository @Inject constructor(
         val playlistUuid = parseUuid(playlistId)
             ?: return@withContext AppResult.Error(AppError.Validation("Invalid playlist ID"))
         // Jellyfin playlists can only reference server items; local-only songs have no remote ID.
-        val localTrackIds = trackDao.getByIds(trackIds)
+        val localTrackIds = trackIds
+            .chunkedForSqlite()
+            .flatMap { trackDao.getByIds(it) }
             .filter { it.origin == TrackOrigin.LOCAL }
             .mapTo(HashSet()) { it.id }
         val addableTrackIds = trackIds.filterNot { it in localTrackIds }
@@ -521,7 +526,7 @@ class JellyfinPlaylistRepository @Inject constructor(
         } catch (io: IOException) {
             AppResult.Error(AppError.Network("Playlist update failed — check server connection", io))
         } catch (t: Throwable) {
-            AppResult.Error(AppError.Unknown(t.message ?: "Playlist operation failed", t))
+            AppResult.Error(AppError.Unknown("Playlist operation failed", t))
         }
     }
 

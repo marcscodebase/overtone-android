@@ -2,6 +2,8 @@ package com.musicplayer.navigation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.musicplayer.core.common.collectLatestWithRetry
+import com.musicplayer.core.common.collectWithRetry
 import com.musicplayer.core.database.dao.PlaylistDao
 import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.AuthSession
@@ -19,7 +21,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -58,103 +59,92 @@ class AppSessionViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 authRepository.restoreSession()
-                authRepository.session.collectLatest { session ->
-                    if (session != null) {
-                        _sessionState.value = AppSessionState.Authenticated(session)
-                        try {
-                            librarySyncScheduler.ensurePeriodicSyncScheduled()
-                        } catch (cancellation: CancellationException) {
-                            throw cancellation
-                        } catch (_: Throwable) {
-                            // Periodic sync scheduling is best-effort.
-                        }
-                        launch {
-                            try {
-                                downloadRepository.reconcileDownloads()
-                            } catch (cancellation: CancellationException) {
-                                throw cancellation
-                            } catch (_: Throwable) {
-                                // Local media reconciliation is best-effort.
-                            }
-                        }
-                        // Ensure the catalog is authoritative before local-only Music/ import runs.
-                        if (libraryRepository.lastFullSyncTimeMs.value == 0L) {
-                            launch {
-                                try {
-                                    libraryRepository.syncLibrary()
-                                } catch (cancellation: CancellationException) {
-                                    throw cancellation
-                                } catch (_: Throwable) {
-                                    // Sync failures are surfaced through the UI state.
-                                }
-                            }
-                        }
-
-                        // React to offline -> online transitions with an immediate flush + fast/full sync
-                        launch {
-                            try {
-                                var wasOffline = false
-                                offlineStateProvider.offlineStatus
-                                    .map { it.isOffline }
-                                    .distinctUntilChanged()
-                                    .collect { isOffline ->
-                                        try {
-                                            if (!isOffline) {
-                                                if (wasOffline) {
-                                                    _artworkRetrySignal.value += 1
-                                                }
-                                                offlineSyncScheduler.scheduleFlush()
-                                                val autoSyncPlaylists = playlistDao.getAutoSyncPlaylists()
-                                                if (autoSyncPlaylists.isNotEmpty()) {
-                                                    val wifiOnly = preferencesDataStore.userPreferences.first().wifiOnlyDownloads
-                                                    playlistSyncScheduler.ensurePeriodicSyncScheduled(wifiOnly)
-                                                    playlistSyncScheduler.syncAllAutoSyncPlaylistsNow()
-                                                }
-                                                if (wasOffline) {
-                                                    launch { syncOnConnectivityOrRouteReady() }
-                                                }
-                                            }
-                                            wasOffline = isOffline
-                                        } catch (cancellation: CancellationException) {
-                                            throw cancellation
-                                        } catch (_: Throwable) {
-                                            // Keep observing connectivity even if one transition fails.
-                                        }
-                                    }
-                            } catch (cancellation: CancellationException) {
-                                throw cancellation
-                            } catch (_: Throwable) {
-                                // Connectivity observation must never crash the app.
-                            }
-                        }
-
-                        // React whenever WireGuard or Direct-LAN routing settles (especially critical
-                        // on mobile networks after app launch or Wi-Fi <-> Cellular handoff).
-                        launch {
-                            try {
-                                wireGuardTunnelManager.routingReadyGeneration
-                                    .drop(1)
-                                    .collect {
-                                        _artworkRetrySignal.value += 1
-                                        if (!offlineStateProvider.offlineStatus.value.isOffline) {
-                                            launch { syncOnConnectivityOrRouteReady() }
-                                        }
-                                    }
-                            } catch (cancellation: CancellationException) {
-                                throw cancellation
-                            } catch (_: Throwable) {
-                                // Routing observation must never crash the app.
-                            }
-                        }
-                    } else {
-                        _sessionState.value = AppSessionState.Unauthenticated
-                    }
-                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Throwable) {
-                // Fall back to the unauthenticated screen instead of terminating the process.
+                // Fall back to the unauthenticated screen instead of terminating the process,
+                // but keep observing the session flow so a later login still works.
                 _sessionState.value = AppSessionState.Unauthenticated
+            }
+            authRepository.session.collectLatestWithRetry { session ->
+                if (session != null) {
+                    _sessionState.value = AppSessionState.Authenticated(session)
+                    try {
+                        librarySyncScheduler.ensurePeriodicSyncScheduled()
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Throwable) {
+                        // Periodic sync scheduling is best-effort.
+                    }
+                    launch {
+                        try {
+                            downloadRepository.reconcileDownloads()
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (_: Throwable) {
+                            // Local media reconciliation is best-effort.
+                        }
+                    }
+                    // Ensure the catalog is authoritative before local-only Music/ import runs.
+                    if (libraryRepository.lastFullSyncTimeMs.value == 0L) {
+                        launch {
+                            try {
+                                libraryRepository.syncLibrary()
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (_: Throwable) {
+                                // Sync failures are surfaced through the UI state.
+                            }
+                        }
+                    }
+
+                    // React to offline -> online transitions with an immediate flush + fast/full sync
+                    launch {
+                        var wasOffline = false
+                        offlineStateProvider.offlineStatus
+                            .map { it.isOffline }
+                            .distinctUntilChanged()
+                            .collectWithRetry { isOffline ->
+                                try {
+                                    if (!isOffline) {
+                                        if (wasOffline) {
+                                            _artworkRetrySignal.value += 1
+                                        }
+                                        offlineSyncScheduler.scheduleFlush()
+                                        val autoSyncPlaylists = playlistDao.getAutoSyncPlaylists()
+                                        if (autoSyncPlaylists.isNotEmpty()) {
+                                            val wifiOnly = preferencesDataStore.userPreferences.first().wifiOnlyDownloads
+                                            playlistSyncScheduler.ensurePeriodicSyncScheduled(wifiOnly)
+                                            playlistSyncScheduler.syncAllAutoSyncPlaylistsNow()
+                                        }
+                                        if (wasOffline) {
+                                            launch { syncOnConnectivityOrRouteReady() }
+                                        }
+                                    }
+                                    wasOffline = isOffline
+                                } catch (cancellation: CancellationException) {
+                                    throw cancellation
+                                } catch (_: Throwable) {
+                                    // Keep observing connectivity even if one transition fails.
+                                }
+                            }
+                    }
+
+                    // React whenever WireGuard or Direct-LAN routing settles (especially critical
+                    // on mobile networks after app launch or Wi-Fi <-> Cellular handoff).
+                    launch {
+                        wireGuardTunnelManager.routingReadyGeneration
+                            .drop(1)
+                            .collectWithRetry {
+                                _artworkRetrySignal.value += 1
+                                if (!offlineStateProvider.offlineStatus.value.isOffline) {
+                                    launch { syncOnConnectivityOrRouteReady() }
+                                }
+                            }
+                    }
+                } else {
+                    _sessionState.value = AppSessionState.Unauthenticated
+                }
             }
         }
     }

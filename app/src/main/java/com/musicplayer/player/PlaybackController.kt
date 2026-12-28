@@ -14,6 +14,7 @@ import androidx.media3.session.SessionToken
 import com.musicplayer.core.common.AppDispatcher
 import com.musicplayer.core.common.ApplicationScope
 import com.musicplayer.core.common.Dispatcher
+import com.musicplayer.core.common.collectWithRetry
 import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.AudioOutputType
 import com.musicplayer.core.model.StreamQualitySelection
@@ -143,120 +144,90 @@ class MediaControllerPlaybackController @Inject constructor(
 
     init {
         appScope.launch {
-            try {
-                networkMonitor.networkState.collect { netState ->
-                    if (netState.isConnected) {
-                        syncRepository.flushPendingSyncActions()
-                    }
+            networkMonitor.networkState.collectWithRetry { netState ->
+                if (netState.isConnected) {
+                    syncRepository.flushPendingSyncActions()
                 }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                // Background sync must never terminate playback or the app process.
             }
         }
         // Whenever the user changes any quality-affecting setting (Mobile Data cap, Match Output
         // Device, or Bluetooth Hi-Res override), immediately sync playback back to Auto so the
         // player stream and displayed quality badge always reflect the new setting.
         appScope.launch {
-            try {
-                preferencesDataStore.userPreferences
-                    .map { prefs ->
-                        Triple(
-                            prefs.cellularBitrateCap,
-                            prefs.autoMatchOutputQuality,
-                            prefs.hiResBluetoothDevices,
-                        )
-                    }
-                    .distinctUntilChanged()
-                    .drop(1)
-                    .collect {
-                        applyStreamQuality(
-                            selection = StreamQualitySelection.AUTO,
-                            showFeedback = false,
-                        )
-                    }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                // Best-effort quality refresh; a transient failure must not crash the app.
-            }
+            preferencesDataStore.userPreferences
+                .map { prefs ->
+                    Triple(
+                        prefs.cellularBitrateCap,
+                        prefs.autoMatchOutputQuality,
+                        prefs.hiResBluetoothDevices,
+                    )
+                }
+                .distinctUntilChanged()
+                .drop(1)
+                .collectWithRetry {
+                    applyStreamQuality(
+                        selection = StreamQualitySelection.AUTO,
+                        showFeedback = false,
+                    )
+                }
         }
         // Immediately cancel any pending route-drop auto-resume and guard against race-induced
         // restarts whenever an external audio output (e.g. car Bluetooth) disconnects to speaker.
         appScope.launch(mainDispatcher) {
-            try {
-                audioOutputMonitor.externalDisconnectToSpeakerEvents.collect {
-                    pendingAutoResumeAfterRouteDrop = false
-                    routeDropOutputType = null
-                    lastPlayWhenReadyForRemote = false
-                    lastNoisyPauseElapsedMs = SystemClock.elapsedRealtime()
-                    controller?.takeIf { it.isConnected && (it.playWhenReady || it.isPlaying) }?.pause()
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                // Output monitoring is best-effort.
+            audioOutputMonitor.externalDisconnectToSpeakerEvents.collectWithRetry {
+                pendingAutoResumeAfterRouteDrop = false
+                routeDropOutputType = null
+                lastPlayWhenReadyForRemote = false
+                lastNoisyPauseElapsedMs = SystemClock.elapsedRealtime()
+                controller?.takeIf { it.isConnected && (it.playWhenReady || it.isPlaying) }?.pause()
             }
         }
         // Whenever the active network (Wi-Fi <-> Mobile Data) or audio output device changes,
         // wait for WireGuard routing to settle and automatically re-sync the stream in Auto mode.
         appScope.launch {
-            try {
-                var previousOutputType: AudioOutputType? = null
-                var isInitialEmission = true
-                combine(
-                    networkMonitor.networkState,
-                    audioOutputMonitor.outputState,
-                ) { net, output ->
-                    Triple(net.isConnected, net.isMetered, output.activeDevice)
-                }
-                    .distinctUntilChanged { old, new ->
-                        old.first == new.first &&
-                            old.second == new.second &&
-                            old.third.preferenceKey == new.third.preferenceKey
-                    }
-                    .collect { (isConnected, _, activeDevice) ->
-                        val prevType = previousOutputType
-                        previousOutputType = activeDevice.type
-                        if (isInitialEmission) {
-                            isInitialEmission = false
-                            return@collect
-                        }
-                        if (isConnected && sessionQualitySelection == StreamQualitySelection.AUTO) {
-                            if (PlaybackAutoResumePolicy.shouldDebounceOutputQualitySync(prevType, activeDevice.type)) {
-                                // Give ACTION_AUDIO_BECOMING_NOISY and two-step Bluetooth teardown
-                                // time to pause ExoPlayer before evaluating a speaker stream reload.
-                                delay(PlaybackAutoResumePolicy.SPEAKER_FALLBACK_SETTLE_MS)
-                            }
-                            wireGuardTunnelManager.awaitRoutingSettled()
-                            applyStreamQuality(
-                                selection = StreamQualitySelection.AUTO,
-                                showFeedback = false,
-                            )
-                        }
-                    }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                // Automatic route/quality recovery must not crash the app.
+            var previousOutputType: AudioOutputType? = null
+            var isInitialEmission = true
+            combine(
+                networkMonitor.networkState,
+                audioOutputMonitor.outputState,
+            ) { net, output ->
+                Triple(net.isConnected, net.isMetered, output.activeDevice)
             }
+                .distinctUntilChanged { old, new ->
+                    old.first == new.first &&
+                        old.second == new.second &&
+                        old.third.preferenceKey == new.third.preferenceKey
+                }
+                .collectWithRetry { (isConnected, _, activeDevice) ->
+                    val prevType = previousOutputType
+                    previousOutputType = activeDevice.type
+                    if (isInitialEmission) {
+                        isInitialEmission = false
+                        return@collectWithRetry
+                    }
+                    if (isConnected && sessionQualitySelection == StreamQualitySelection.AUTO) {
+                        if (PlaybackAutoResumePolicy.shouldDebounceOutputQualitySync(prevType, activeDevice.type)) {
+                            // Give ACTION_AUDIO_BECOMING_NOISY and two-step Bluetooth teardown
+                            // time to pause ExoPlayer before evaluating a speaker stream reload.
+                            delay(PlaybackAutoResumePolicy.SPEAKER_FALLBACK_SETTLE_MS)
+                        }
+                        wireGuardTunnelManager.awaitRoutingSettled()
+                        applyStreamQuality(
+                            selection = StreamQualitySelection.AUTO,
+                            showFeedback = false,
+                        )
+                    }
+                }
         }
         // Whenever WireGuard / direct-LAN routing completes a transition or recovers after a
         // Wi-Fi <-> Cellular handoff, seamlessly rebind active remote playback onto the new route
         // so ExoPlayer never stays stuck buffering or stopped on a dead socket.
         appScope.launch {
-            try {
-                wireGuardTunnelManager.routingReadyGeneration
-                    .drop(1)
-                    .collect {
-                        recoverPlaybackForRouteChange()
-                    }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                // Route recovery is best-effort.
-            }
+            wireGuardTunnelManager.routingReadyGeneration
+                .drop(1)
+                .collectWithRetry {
+                    recoverPlaybackForRouteChange()
+                }
         }
     }
 

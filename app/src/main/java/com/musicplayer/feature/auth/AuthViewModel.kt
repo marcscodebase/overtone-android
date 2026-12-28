@@ -77,7 +77,7 @@ class AuthViewModel @Inject constructor(
             } catch (t: Throwable) {
                 AppResult.Error(
                     AppError.Unknown(
-                        t.message ?: "Unexpected Jellyfin error",
+                        "Unexpected Jellyfin error",
                         t,
                     ),
                 )
@@ -128,7 +128,7 @@ class AuthViewModel @Inject constructor(
             } catch (t: Throwable) {
                 AppResult.Error(
                     AppError.Unknown(
-                        t.message ?: "Unexpected Jellyfin error",
+                        "Unexpected Jellyfin error",
                         t,
                     ),
                 )
@@ -229,9 +229,9 @@ class AuthViewModel @Inject constructor(
                 _uiState.update { it.copy(isCompleted = true) }
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 _uiState.update {
-                    it.copy(errorMessage = t.message ?: "Could not save session")
+                    it.copy(errorMessage = "Could not save session")
                 }
             }
         }
@@ -246,7 +246,7 @@ class AuthViewModel @Inject constructor(
         } catch (t: Throwable) {
             AppResult.Error(
                 AppError.Unknown(
-                    t.message ?: "Unexpected Jellyfin error",
+                    "Unexpected Jellyfin error",
                     t,
                 ),
             )
@@ -260,11 +260,11 @@ class AuthViewModel @Inject constructor(
                         _uiState.update { it.copy(isLoading = false, isCompleted = true) }
                     } catch (cancellation: CancellationException) {
                         throw cancellation
-                    } catch (t: Throwable) {
+                    } catch (_: Throwable) {
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
-                                errorMessage = t.message ?: "Could not save session",
+                                errorMessage = "Could not save session",
                             )
                         }
                     }
@@ -287,11 +287,11 @@ class AuthViewModel @Inject constructor(
                     _uiState.update { it.copy(isLoading = false, isCompleted = true) }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
-                } catch (t: Throwable) {
+                } catch (_: Throwable) {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = t.message ?: "Could not save session",
+                            errorMessage = "Could not save session",
                         )
                     }
                 }

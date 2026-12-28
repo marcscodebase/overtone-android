@@ -29,7 +29,7 @@ inline fun <T> runCatchingAppResult(block: () -> T): AppResult<T> {
     } catch (io: IOException) {
         AppResult.Error(AppError.Network(io.message ?: "Network error", io))
     } catch (t: Throwable) {
-        AppResult.Error(AppError.Unknown(t.message ?: "Unexpected error", t))
+        AppResult.Error(AppError.Unknown("Unexpected error", t))
     }
 }
 

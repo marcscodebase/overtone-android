@@ -272,8 +272,8 @@ class HomeViewModel @Inject constructor(
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (t: Throwable) {
-                errorMessage.value = t.message ?: "Failed to sync Jellyfin library"
+            } catch (_: Throwable) {
+                errorMessage.value = "Failed to sync Jellyfin library"
             } finally {
                 isRefreshing.value = false
             }

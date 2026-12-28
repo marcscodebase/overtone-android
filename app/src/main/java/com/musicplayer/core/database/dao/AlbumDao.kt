@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.musicplayer.core.database.deleteUnseenLocalIds
 import com.musicplayer.core.database.entity.AlbumEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -57,11 +58,11 @@ interface AlbumDao {
 
     @Transaction
     suspend fun pruneLocalAlbums(seenIds: List<String>) {
-        val seen = seenIds.toHashSet()
-        getLocalIds()
-            .filterNot { it in seen }
-            .chunked(500)
-            .forEach { chunk -> deleteByIds(chunk) }
+        deleteUnseenLocalIds(
+            localIds = getLocalIds(),
+            seenIds = seenIds,
+            deleteIds = { chunk -> deleteByIds(chunk) },
+        )
     }
 
     @Query("DELETE FROM albums")

@@ -7,6 +7,7 @@ import com.musicplayer.core.database.MusicPlayerDatabase
 import com.musicplayer.core.database.dao.AlbumDao
 import com.musicplayer.core.database.dao.ArtistDao
 import com.musicplayer.core.database.dao.DownloadDao
+import com.musicplayer.core.database.chunkedForSqlite
 import com.musicplayer.core.database.dao.TrackDao
 import com.musicplayer.core.database.entity.AlbumEntity
 import com.musicplayer.core.database.entity.ArtistEntity
@@ -118,8 +119,12 @@ class MediaStoreReconciler @Inject constructor(
             val missingLocalIds = existingLocalTracks
                 .filterNot { mediaStoreAudioWriter.exists(it.localUri) }
                 .map { it.id }
-            missingLocalIds.chunked(SQLITE_IN_CHUNK_SIZE).forEach { chunk ->
-                trackDao.deleteByIds(chunk)
+            if (missingLocalIds.isNotEmpty()) {
+                database.withTransaction {
+                    missingLocalIds.chunkedForSqlite().forEach { chunk ->
+                        trackDao.deleteByIds(chunk)
+                    }
+                }
             }
             val remainingLocal = existingLocalTracks.filterNot { it.id in missingLocalIds }
             pruneLocalRows(
@@ -444,7 +449,7 @@ class MediaStoreReconciler @Inject constructor(
     private suspend fun mergeLocalAlbums(albums: List<AlbumEntity>): List<AlbumEntity> {
         if (albums.isEmpty()) return albums
         val existing = albums.map { it.id }
-            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .chunkedForSqlite()
             .flatMap { albumDao.getByIds(it) }
             .associateBy { it.id }
         return albums.map { album ->
@@ -456,7 +461,7 @@ class MediaStoreReconciler @Inject constructor(
     private suspend fun mergeLocalArtists(artists: List<ArtistEntity>): List<ArtistEntity> {
         if (artists.isEmpty()) return artists
         val existing = artists.map { it.id }
-            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .chunkedForSqlite()
             .flatMap { artistDao.getByIds(it) }
             .associateBy { it.id }
         return artists.map { artist ->
@@ -543,7 +548,6 @@ class MediaStoreReconciler @Inject constructor(
     companion object {
         private const val LOCAL_SCAN_THROTTLE_MS = 10 * 60 * 1000L
         private const val MIN_VALID_FILE_BYTES = 4_096L
-        private const val SQLITE_IN_CHUNK_SIZE = 500
         private const val NO_ID = "__none__"
     }
 }

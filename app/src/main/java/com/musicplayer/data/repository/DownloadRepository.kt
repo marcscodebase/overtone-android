@@ -11,6 +11,7 @@ import com.musicplayer.core.common.AppDispatcher
 import com.musicplayer.core.common.Dispatcher
 import com.musicplayer.core.database.dao.DownloadDao
 import com.musicplayer.core.database.dao.PlaylistDao
+import com.musicplayer.core.database.chunkedForSqlite
 import com.musicplayer.core.database.dao.TrackDao
 import com.musicplayer.core.database.entity.DownloadRecordEntity
 import com.musicplayer.core.database.entity.DownloadRefEntity
@@ -275,7 +276,9 @@ class JellyfinDownloadRepository @Inject constructor(
     ): Int = withContext(ioDispatcher) {
         val refs = playlistDao.getTrackRefsSnapshot(playlistId)
         val candidateIds = refs.map { it.trackId }.distinct()
-        val localIds = trackDao.getByIds(candidateIds)
+        val localIds = candidateIds
+            .chunkedForSqlite()
+            .flatMap { trackDao.getByIds(it) }
             .filter { it.origin == com.musicplayer.core.model.TrackOrigin.LOCAL }
             .mapTo(HashSet()) { it.id }
         val trackIds = candidateIds.filterNot { it in localIds }

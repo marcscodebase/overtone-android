@@ -277,7 +277,7 @@ class JellyfinAuthRepository @Inject constructor(
         } catch (t: Throwable) {
             AppResult.Error(
                 AppError.Unknown(
-                    message = t.message ?: "Unexpected Jellyfin error",
+                    message = "Unexpected Jellyfin error",
                     cause = t,
                 ),
             )
