@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.musicplayer.player.QueueContextKind
 
 data class HomeUiState(
     val quickAccessTiles: List<QuickAccessTile> = emptyList(),
@@ -290,11 +291,19 @@ class HomeViewModel @Inject constructor(
             }
             val playable = if (isOffline) rawTracks.filter { it.isDownloaded } else rawTracks
             if (playable.isNotEmpty()) {
+                val (kind, id) = when (val target = tile.target) {
+                    is QuickAccessTarget.AlbumTarget -> QueueContextKind.ALBUM to target.albumId
+                    is QuickAccessTarget.PlaylistTarget -> QueueContextKind.PLAYLIST to target.playlistId
+                    is QuickAccessTarget.ArtistTarget -> QueueContextKind.ARTIST to target.artistId
+                    is QuickAccessTarget.CollectionTarget -> QueueContextKind.LIBRARY to null
+                }
                 playbackController.playTracks(
                     tracks = playable,
                     startIndex = 0,
                     shuffle = false,
                     contextLabel = tile.title,
+                    contextKind = kind,
+                    contextId = id,
                 )
             }
         }
@@ -309,6 +318,7 @@ class HomeViewModel @Inject constructor(
                 startIndex = 0,
                 shuffle = false,
                 contextLabel = mix.title,
+                contextKind = QueueContextKind.SMART_MIX,
             )
         }
     }
@@ -324,19 +334,33 @@ class HomeViewModel @Inject constructor(
                     startIndex = 0,
                     shuffle = false,
                     contextLabel = album.title,
+                    contextKind = QueueContextKind.ALBUM,
+                    contextId = album.id,
                 )
             }
         }
     }
 
-    fun onTrackClick(tracks: List<Track>, index: Int) {
+    fun onTrackClick(
+        tracks: List<Track>,
+        index: Int,
+        contextLabel: String? = null,
+        contextKind: QueueContextKind? = null,
+        contextId: String? = null,
+    ) {
         val tapped = tracks.getOrNull(index) ?: return
         val isOffline = uiState.value.isOffline
         if (isOffline && !tapped.isDownloaded) return
         val playable = if (isOffline) tracks.filter { it.isDownloaded } else tracks
         val startIdx = playable.indexOfFirst { it.id == tapped.id }.coerceAtLeast(0)
         if (playable.isNotEmpty()) {
-            playbackController.playTracks(tracks = playable, startIndex = startIdx)
+            playbackController.playTracks(
+                tracks = playable,
+                startIndex = startIdx,
+                contextLabel = contextLabel,
+                contextKind = contextKind,
+                contextId = contextId,
+            )
         }
     }
 

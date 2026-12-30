@@ -69,6 +69,7 @@ data class UserPreferences(
     val recentSearches: List<String> = emptyList(),
     val appearanceMode: AppThemeMode = AppThemeMode.SYSTEM,
     val backgroundLyricsIndexingEnabled: Boolean = false,
+    val autoplayEnabled: Boolean = true,
 ) {
     companion object {
         const val PIN_KEY_FAVORITES = "collection:favorites"

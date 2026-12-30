@@ -353,7 +353,14 @@ private fun HomePagerPage(
         onShowAllRecentlyPlayed = { onOpenHomeCollection(HomeCollectionSection.RECENTLY_PLAYED) },
         onAlbumClick = onAlbumClick,
         onPlaylistClick = onPlaylistClick,
-        onTrackClick = viewModel::onTrackClick,
+        onTrackClick = { tracks, index ->
+            viewModel.onTrackClick(
+                tracks = tracks,
+                index = index,
+                contextLabel = "Recently Played",
+                contextKind = com.musicplayer.player.QueueContextKind.LIBRARY,
+            )
+        },
         onAddToQueue = viewModel::onAddToQueue,
         onAddToPlaylist = onAddToPlaylist,
         onToggleTrackDownload = onToggleTrackDownload,

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
+import com.musicplayer.player.QueueContextKind
 
 enum class CollectionTrackSort {
     ALPHABETICAL,
@@ -96,6 +97,7 @@ class LibraryCollectionViewModel @Inject constructor(
                 startIndex = 0,
                 shuffle = false,
                 contextLabel = contextLabel(),
+                contextKind = QueueContextKind.LIBRARY,
             )
         }
     }
@@ -108,6 +110,7 @@ class LibraryCollectionViewModel @Inject constructor(
                 startIndex = 0,
                 shuffle = true,
                 contextLabel = contextLabel(),
+                contextKind = QueueContextKind.LIBRARY,
             )
         }
     }
@@ -124,6 +127,7 @@ class LibraryCollectionViewModel @Inject constructor(
                 startIndex = startIdx,
                 shuffle = false,
                 contextLabel = contextLabel(),
+                contextKind = QueueContextKind.LIBRARY,
             )
         }
     }

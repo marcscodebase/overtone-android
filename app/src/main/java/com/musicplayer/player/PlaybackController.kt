@@ -26,12 +26,16 @@ import com.musicplayer.player.engine.AudioOutputMonitor
 import com.musicplayer.player.engine.PlaybackAutoResumePolicy
 import com.musicplayer.player.engine.ResolvedAudioSource
 import com.musicplayer.player.engine.StreamUrlResolver
+import com.musicplayer.player.queue.AutoplayContinuationPolicy
+import com.musicplayer.player.queue.AutoplayProvider
+import com.musicplayer.player.queue.AutoplaySeed
 import com.musicplayer.player.queue.QueueOrderHelper
 import com.musicplayer.player.queue.QueuePersistenceManager
 import com.musicplayer.player.service.MusicPlaybackService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -64,6 +68,8 @@ interface PlaybackController {
         startIndex: Int = 0,
         shuffle: Boolean = false,
         contextLabel: String? = null,
+        contextKind: QueueContextKind? = null,
+        contextId: String? = null,
     )
     fun playLibraryShuffle(downloadedOnly: Boolean = false)
     fun playNext(track: Track)
@@ -74,6 +80,7 @@ interface PlaybackController {
     fun moveQueueItem(fromIndex: Int, toIndex: Int)
     fun clearManualQueue()
     fun clearUpNext()
+    fun clearAutoplay()
     fun reshuffleQueue()
     fun updateTrackFavorite(trackId: String, isFavorite: Boolean)
     fun togglePlayPause()
@@ -100,6 +107,7 @@ class MediaControllerPlaybackController @Inject constructor(
     private val wireGuardTunnelManager: WireGuardTunnelManager,
     private val audioOutputMonitor: AudioOutputMonitor,
     private val preferencesDataStore: UserPreferencesDataStore,
+    private val autoplayProvider: AutoplayProvider,
 ) : PlaybackController {
 
     private data class RollingShuffleState(
@@ -119,7 +127,11 @@ class MediaControllerPlaybackController @Inject constructor(
     private var positionTickerJob: Job? = null
     private var backgroundHydrationJob: Job? = null
     private var rollingShuffleRefillJob: Job? = null
+    private var autoplayRefillJob: Job? = null
     private var queueLoadGeneration: Long = 0L
+    private var autoplayEnabled: Boolean = true
+    private var autoplayDismissed: Boolean = false
+    private var autoplayExhausted: Boolean = false
     private var rollingShuffleState: RollingShuffleState? = null
     private var hasRestoredQueue = false
     private var needsPrepareOnPlay = false
@@ -147,6 +159,24 @@ class MediaControllerPlaybackController @Inject constructor(
                     syncRepository.flushPendingSyncActions()
                 }
             }
+        }
+        // Keep autoplay continuation in sync with the persisted preference. Disabling autoplay
+        // immediately removes any already-appended autoplay tail.
+        appScope.launch(mainDispatcher) {
+            preferencesDataStore.userPreferences
+                .map { it.autoplayEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    val wasEnabled = autoplayEnabled
+                    autoplayEnabled = enabled
+                    if (!enabled) {
+                        clearAutoplayBlock()
+                    } else if (!wasEnabled) {
+                        autoplayDismissed = false
+                        autoplayExhausted = false
+                        maybeRefillAutoplay()
+                    }
+                }
         }
         // Whenever the user changes any quality-affecting setting (Mobile Data cap, Match Output
         // Device, or Bluetooth Hi-Res override), immediately sync playback back to Auto so the
@@ -279,6 +309,7 @@ class MediaControllerPlaybackController @Inject constructor(
             syncFromPlayer()
             if (playbackState == Player.STATE_ENDED) {
                 reportStoppedForLastTrack()
+                handlePlaybackEnded()
             }
         }
 
@@ -286,6 +317,7 @@ class MediaControllerPlaybackController @Inject constructor(
             syncFromPlayer()
             persistPositionAsync()
             maybeRefillRollingShuffle()
+            maybeRefillAutoplay()
             val state = _playbackState.value
             val newTrack = state.currentTrack
             if (newTrack != null && newTrack.id != lastReportedTrackId) {
@@ -344,6 +376,8 @@ class MediaControllerPlaybackController @Inject constructor(
             pendingRestoreIndex = snapshot.currentIndex
             pendingRestorePositionMs = snapshot.positionMs
             needsPrepareOnPlay = true
+            autoplayDismissed = false
+            autoplayExhausted = false
 
             val activeTrack = snapshot.tracks.getOrNull(snapshot.currentIndex)
             val activeResolved = activeTrack?.let { streamUrlResolver.resolve(it, sessionQualitySelection) }
@@ -360,6 +394,9 @@ class MediaControllerPlaybackController @Inject constructor(
                     isLocalPlayback = activeResolved?.isLocal ?: (activeTrack?.isDownloaded == true),
                     transcodedBitrateKbps = activeResolved?.transcodedBitrateKbps,
                     streamQualitySelection = sessionQualitySelection,
+                    contextKind = snapshot.contextKind,
+                    contextId = snapshot.contextId,
+                    autoplayStartIndex = snapshot.autoplayStartIndex,
                 )
             }
         }
@@ -370,11 +407,15 @@ class MediaControllerPlaybackController @Inject constructor(
         startIndex: Int,
         shuffle: Boolean,
         contextLabel: String?,
+        contextKind: QueueContextKind?,
+        contextId: String?,
     ) {
         if (tracks.isEmpty()) return
         appScope.launch(mainDispatcher) {
             val generation = beginNewQueueLoad()
             rollingShuffleState = null
+            autoplayDismissed = false
+            autoplayExhausted = false
 
             val previousActiveId = _playbackState.value.currentTrack?.id
             val orderedInput = if (shuffle) {
@@ -447,6 +488,9 @@ class MediaControllerPlaybackController @Inject constructor(
                     currentIndex = safeIndex,
                     manualQueueCount = 0,
                     queueContextLabel = resolvedContextLabel,
+                    contextKind = contextKind ?: if (tracks.size <= 1) QueueContextKind.SINGLE else QueueContextKind.MANUAL,
+                    contextId = contextId,
+                    autoplayStartIndex = -1,
                     currentTrack = activeTrack,
                     isLocalPlayback = activeResolved?.isLocal == true,
                     transcodedBitrateKbps = activeResolved?.transcodedBitrateKbps,
@@ -459,12 +503,15 @@ class MediaControllerPlaybackController @Inject constructor(
             }
             syncFromPlayer()
             persistQueueAsync()
+            maybeRefillAutoplay()
         }
     }
 
     override fun playLibraryShuffle(downloadedOnly: Boolean) {
         appScope.launch(mainDispatcher) {
             val generation = beginNewQueueLoad()
+            autoplayDismissed = false
+            autoplayExhausted = false
             val previousActiveId = _playbackState.value.currentTrack?.id
             val sampled = libraryRepository.getRandomTracks(
                 limit = SHUFFLE_WINDOW_SIZE,
@@ -540,6 +587,9 @@ class MediaControllerPlaybackController @Inject constructor(
                     currentIndex = 0,
                     manualQueueCount = 0,
                     queueContextLabel = contextLabel,
+                    contextKind = QueueContextKind.LIBRARY,
+                    contextId = null,
+                    autoplayStartIndex = -1,
                     currentTrack = activeTrack,
                     isLocalPlayback = activeResolved?.isLocal == true,
                     transcodedBitrateKbps = activeResolved?.transcodedBitrateKbps,
@@ -581,6 +631,7 @@ class MediaControllerPlaybackController @Inject constructor(
                 currentIndex = latest.currentIndex,
                 track = track,
                 manualQueueCount = latest.manualQueueCount,
+                autoplayStartIndex = latest.autoplayStartIndex,
             )
             mediaController.addMediaItem(
                 insertIndex,
@@ -597,6 +648,7 @@ class MediaControllerPlaybackController @Inject constructor(
                     queue = mutated.queue,
                     currentIndex = mutated.currentIndex,
                     manualQueueCount = mutated.manualQueueCount,
+                    autoplayStartIndex = mutated.autoplayStartIndex,
                 )
             }
             _feedbackMessages.tryEmit("Playing \"${track.title}\" next")
@@ -647,6 +699,7 @@ class MediaControllerPlaybackController @Inject constructor(
                 currentIndex = latestState.currentIndex,
                 manualQueueCount = latestState.manualQueueCount,
                 tracks = resolvedTracks,
+                autoplayStartIndex = latestState.autoplayStartIndex,
             )
             mediaItems.chunked(MEDIA_CONTROLLER_CHUNK_SIZE).forEachIndexed { chunkIdx, chunk ->
                 mediaController.addMediaItems(insertIndex + chunkIdx * MEDIA_CONTROLLER_CHUNK_SIZE, chunk)
@@ -656,6 +709,7 @@ class MediaControllerPlaybackController @Inject constructor(
                     queue = mutated.queue,
                     currentIndex = mutated.currentIndex,
                     manualQueueCount = mutated.manualQueueCount,
+                    autoplayStartIndex = mutated.autoplayStartIndex,
                 )
             }
             val message = if (resolvedTracks.size == 1) {
@@ -695,6 +749,7 @@ class MediaControllerPlaybackController @Inject constructor(
             syncFromPlayer()
             persistPositionAsync()
             maybeRefillRollingShuffle()
+            maybeRefillAutoplay()
         }
     }
 
@@ -714,6 +769,7 @@ class MediaControllerPlaybackController @Inject constructor(
                 currentIndex = latest.currentIndex,
                 removeIndex = index,
                 manualQueueCount = latest.manualQueueCount,
+                autoplayStartIndex = latest.autoplayStartIndex,
             )
             if (index < mediaController.mediaItemCount) {
                 mediaController.removeMediaItem(index)
@@ -723,12 +779,14 @@ class MediaControllerPlaybackController @Inject constructor(
                     queue = mutated.queue,
                     currentIndex = mutated.currentIndex,
                     manualQueueCount = mutated.manualQueueCount,
+                    autoplayStartIndex = mutated.autoplayStartIndex,
                     currentTrack = mutated.queue.getOrNull(mutated.currentIndex),
                 )
             }
             syncFromPlayer()
             persistQueueAsync()
             maybeRefillRollingShuffle()
+            maybeRefillAutoplay()
         }
     }
 
@@ -751,6 +809,7 @@ class MediaControllerPlaybackController @Inject constructor(
                 fromIndex = fromIndex,
                 toIndex = toIndex,
                 manualQueueCount = latest.manualQueueCount,
+                autoplayStartIndex = latest.autoplayStartIndex,
             )
             if (fromIndex < mediaController.mediaItemCount && toIndex < mediaController.mediaItemCount) {
                 mediaController.moveMediaItem(fromIndex, toIndex)
@@ -760,6 +819,7 @@ class MediaControllerPlaybackController @Inject constructor(
                     queue = mutated.queue,
                     currentIndex = mutated.currentIndex,
                     manualQueueCount = mutated.manualQueueCount,
+                    autoplayStartIndex = mutated.autoplayStartIndex,
                     currentTrack = mutated.queue.getOrNull(mutated.currentIndex),
                 )
             }
@@ -788,12 +848,14 @@ class MediaControllerPlaybackController @Inject constructor(
                 queue = latest.queue,
                 currentIndex = activeIndex,
                 manualQueueCount = latest.manualQueueCount,
+                autoplayStartIndex = latest.autoplayStartIndex,
             )
             _playbackState.update {
                 it.copy(
                     queue = mutated.queue,
                     currentIndex = mutated.currentIndex,
                     manualQueueCount = 0,
+                    autoplayStartIndex = mutated.autoplayStartIndex,
                 )
             }
             persistQueueAsync()
@@ -811,6 +873,10 @@ class MediaControllerPlaybackController @Inject constructor(
             rollingShuffleRefillJob?.cancel()
             rollingShuffleRefillJob = null
             rollingShuffleState = null
+            autoplayRefillJob?.cancel()
+            autoplayRefillJob = null
+            autoplayDismissed = true
+            autoplayExhausted = false
 
             val latest = _playbackState.value
             val activeIndex = latest.currentIndex
@@ -820,14 +886,23 @@ class MediaControllerPlaybackController @Inject constructor(
             if (removeStart < mediaController.mediaItemCount) {
                 mediaController.removeMediaItems(removeStart, mediaController.mediaItemCount)
             }
-            val trimmed = latest.queue.subList(0, removeStart).toList()
+            val mutated = QueueOrderHelper.clearUpNext(latest.queue, activeIndex)
             _playbackState.update {
                 it.copy(
-                    queue = trimmed,
+                    queue = mutated.queue,
                     manualQueueCount = 0,
+                    autoplayStartIndex = -1,
                 )
             }
             persistQueueAsync()
+        }
+    }
+
+    override fun clearAutoplay() {
+        appScope.launch(mainDispatcher) {
+            autoplayDismissed = true
+            autoplayExhausted = false
+            clearAutoplayBlock()
         }
     }
 
@@ -945,7 +1020,12 @@ class MediaControllerPlaybackController @Inject constructor(
             }
 
             if (nextShuffle && unshuffledContextTrackIds.isEmpty()) {
-                unshuffledContextTrackIds = current.queue.map { it.id }
+                val contextEnd = if (current.autoplayStartIndex in current.queue.indices) {
+                    current.autoplayStartIndex
+                } else {
+                    current.queue.size
+                }
+                unshuffledContextTrackIds = current.queue.subList(0, contextEnd).map { it.id }
             }
 
             val mutated = if (nextShuffle) {
@@ -953,6 +1033,7 @@ class MediaControllerPlaybackController @Inject constructor(
                     queue = current.queue,
                     currentIndex = current.currentIndex,
                     manualQueueCount = current.manualQueueCount,
+                    autoplayStartIndex = current.autoplayStartIndex,
                 )
             } else {
                 QueueOrderHelper.restoreContextOrder(
@@ -960,6 +1041,7 @@ class MediaControllerPlaybackController @Inject constructor(
                     currentIndex = current.currentIndex,
                     manualQueueCount = current.manualQueueCount,
                     originalContextTrackIds = unshuffledContextTrackIds,
+                    autoplayStartIndex = current.autoplayStartIndex,
                 )
             }
 
@@ -978,7 +1060,12 @@ class MediaControllerPlaybackController @Inject constructor(
             if (upcomingCount < 2) return@launch
 
             if (unshuffledContextTrackIds.isEmpty()) {
-                unshuffledContextTrackIds = current.queue.map { it.id }
+                val contextEnd = if (current.autoplayStartIndex in current.queue.indices) {
+                    current.autoplayStartIndex
+                } else {
+                    current.queue.size
+                }
+                unshuffledContextTrackIds = current.queue.subList(0, contextEnd).map { it.id }
             }
             isShuffleActive = true
 
@@ -1003,12 +1090,14 @@ class MediaControllerPlaybackController @Inject constructor(
                         queue = combined,
                         currentIndex = current.currentIndex,
                         manualQueueCount = safeManual,
+                        autoplayStartIndex = -1,
                     )
                 } else {
                     QueueOrderHelper.reshuffleUpcoming(
                         queue = current.queue,
                         currentIndex = current.currentIndex,
                         manualQueueCount = current.manualQueueCount,
+                        autoplayStartIndex = current.autoplayStartIndex,
                     )
                 }
             } else {
@@ -1016,6 +1105,7 @@ class MediaControllerPlaybackController @Inject constructor(
                     queue = current.queue,
                     currentIndex = current.currentIndex,
                     manualQueueCount = current.manualQueueCount,
+                    autoplayStartIndex = current.autoplayStartIndex,
                 )
             }
 
@@ -1081,6 +1171,7 @@ class MediaControllerPlaybackController @Inject constructor(
                 queue = mutated.queue,
                 currentIndex = mutated.currentIndex,
                 manualQueueCount = mutated.manualQueueCount,
+                autoplayStartIndex = mutated.autoplayStartIndex,
                 shuffleEnabled = shuffleEnabled,
             )
         }
@@ -1096,6 +1187,12 @@ class MediaControllerPlaybackController @Inject constructor(
                 RepeatMode.OFF -> Player.REPEAT_MODE_OFF
                 RepeatMode.ALL -> Player.REPEAT_MODE_ALL
                 RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            }
+            if (nextMode != RepeatMode.OFF) {
+                // Repeat modes must only repeat the user's context, never the autoplay tail.
+                clearAutoplayBlock()
+            } else {
+                maybeRefillAutoplay()
             }
         }
     }
@@ -1291,6 +1388,8 @@ class MediaControllerPlaybackController @Inject constructor(
             needsPrepareOnPlay = false
             isShuffleActive = false
             unshuffledContextTrackIds = emptyList()
+            autoplayDismissed = false
+            autoplayExhausted = false
             controller?.stop()
             controller?.clearMediaItems()
             resolvedSourcesByTrackId.clear()
@@ -1369,6 +1468,8 @@ class MediaControllerPlaybackController @Inject constructor(
         backgroundHydrationJob = null
         rollingShuffleRefillJob?.cancel()
         rollingShuffleRefillJob = null
+        autoplayRefillJob?.cancel()
+        autoplayRefillJob = null
         queueLoadGeneration += 1L
         return queueLoadGeneration
     }
@@ -1498,6 +1599,210 @@ class MediaControllerPlaybackController @Inject constructor(
             }
             persistQueueAsync()
         }
+    }
+
+    private fun buildAutoplaySeed(state: PlaybackState): AutoplaySeed {
+        val contextEnd = if (state.autoplayStartIndex in state.queue.indices) {
+            state.autoplayStartIndex
+        } else {
+            state.queue.size
+        }
+        val currentIsInAutoplay = state.currentIndex >= contextEnd && state.currentIndex in state.queue.indices
+        // Seed with the last track of the user's context; only when playback is already inside
+        // the autoplay tail use the currently playing track instead.
+        val lastTrack = if (currentIsInAutoplay) {
+            state.currentTrack ?: state.queue.getOrNull(state.currentIndex)
+        } else {
+            state.queue.getOrNull((contextEnd - 1).coerceAtLeast(0)) ?: state.currentTrack
+        }
+        return AutoplaySeed(
+            contextKind = state.contextKind,
+            contextId = state.contextId,
+            seedTrackId = lastTrack?.id,
+            seedGenre = lastTrack?.genres?.firstOrNull(),
+        )
+    }
+
+    private fun maybeRefillAutoplay() {
+        if (needsPrepareOnPlay) return
+        if (autoplayRefillJob?.isActive == true) return
+        if (autoplayExhausted) return
+        val state = _playbackState.value
+        if (state.queue.isEmpty() || state.currentIndex !in state.queue.indices) return
+        val remaining = state.queue.size - 1 - state.currentIndex
+        if (!AutoplayContinuationPolicy.shouldRefillAutoplay(
+                autoplayEnabled = autoplayEnabled,
+                repeatMode = state.repeatMode,
+                contextKind = state.contextKind,
+                remainingTracks = remaining,
+                dismissed = autoplayDismissed,
+            )
+        ) {
+            return
+        }
+        launchAutoplayRefill(state)
+    }
+
+    private fun handlePlaybackEnded() {
+        if (needsPrepareOnPlay) return
+        if (autoplayRefillJob?.isActive == true) return
+        if (autoplayExhausted) return
+        val state = _playbackState.value
+        if (state.queue.isEmpty() || state.currentIndex !in state.queue.indices) return
+        if (!AutoplayContinuationPolicy.canAutoplay(
+                autoplayEnabled = autoplayEnabled,
+                repeatMode = state.repeatMode,
+                contextKind = state.contextKind,
+                dismissed = autoplayDismissed,
+            )
+        ) {
+            return
+        }
+        launchAutoplayRefill(state)
+    }
+
+    private fun launchAutoplayRefill(stateSnapshot: PlaybackState) {
+        val generation = queueLoadGeneration
+        val expectedContextKind = stateSnapshot.contextKind
+        val expectedContextId = stateSnapshot.contextId
+        val seed = buildAutoplaySeed(stateSnapshot)
+        val excludeIds = stateSnapshot.queue.mapTo(HashSet()) { it.id }
+        val job = appScope.launch(mainDispatcher) {
+            val candidates = try {
+                autoplayProvider.refill(
+                    seed = seed,
+                    excludeIds = excludeIds,
+                    limit = AUTOPLAY_FETCH_LIMIT,
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (generation != queueLoadGeneration) return@launch
+            val latest = _playbackState.value
+            if (latest.contextKind != expectedContextKind || latest.contextId != expectedContextId) return@launch
+            if (latest.repeatMode != RepeatMode.OFF || !autoplayEnabled || autoplayDismissed) return@launch
+
+            val sanitized = AutoplayContinuationPolicy.sanitizeCandidates(
+                candidates = candidates,
+                excludeIds = latest.queue.mapTo(HashSet()) { it.id },
+                limit = AutoplayContinuationPolicy.BATCH_SIZE,
+            )
+            if (sanitized.isEmpty()) {
+                autoplayExhausted = true
+                return@launch
+            }
+
+            val resolvedMap = streamUrlResolver.resolveBatch(
+                tracks = sanitized,
+                qualitySelection = sessionQualitySelection,
+            )
+            if (generation != queueLoadGeneration) return@launch
+
+            val mediaController = ensureConnected() ?: return@launch
+            backgroundHydrationJob?.join()
+            if (generation != queueLoadGeneration) return@launch
+            val current = _playbackState.value
+            if (current.contextKind != expectedContextKind || current.contextId != expectedContextId) return@launch
+            if (current.repeatMode != RepeatMode.OFF || !autoplayEnabled || autoplayDismissed) return@launch
+
+            val existingIds = current.queue.mapTo(HashSet()) { it.id }
+            val appendedTracks = ArrayList<Track>(sanitized.size)
+            val appendedItems = ArrayList<MediaItem>(sanitized.size)
+            for (track in sanitized) {
+                if (!existingIds.add(track.id)) continue
+                val resolved = resolvedMap[track.id] ?: continue
+                resolvedSourcesByTrackId[track.id] = resolved
+                appendedTracks += track
+                appendedItems += track.toMediaItem(
+                    uri = resolved.uri,
+                    isLocal = resolved.isLocal,
+                    transcodedBitrateKbps = resolved.transcodedBitrateKbps,
+                    mimeType = resolved.mimeType,
+                )
+            }
+            if (appendedItems.isEmpty()) {
+                autoplayExhausted = true
+                return@launch
+            }
+
+            // Guard against a timeline/state mismatch caused by a concurrent queue edit.
+            if (!mediaController.isConnected || mediaController.mediaItemCount != current.queue.size) {
+                return@launch
+            }
+            val firstAppendedIndex = current.queue.size
+            val wasEnded = mediaController.playbackState == Player.STATE_ENDED
+            // Append via addMediaItems only; never rebuild the active player queue. Everything
+            // from the state snapshot through the state update runs without suspension points on
+            // the main dispatcher, so concurrent queue edits cannot interleave here.
+            appendedItems.chunked(MEDIA_CONTROLLER_CHUNK_SIZE).forEach { chunk ->
+                mediaController.addMediaItems(mediaController.mediaItemCount, chunk)
+            }
+            if (generation != queueLoadGeneration) return@launch
+
+            val mutated = QueueOrderHelper.appendAutoplay(
+                queue = current.queue,
+                currentIndex = current.currentIndex,
+                tracks = appendedTracks,
+                autoplayStartIndex = current.autoplayStartIndex,
+            )
+            _playbackState.update {
+                it.copy(
+                    queue = mutated.queue,
+                    autoplayStartIndex = mutated.autoplayStartIndex,
+                )
+            }
+            persistQueueAsync()
+            // Fallback for the rare case where the refill finished after the last track ended:
+            // seek onto the first appended autoplay item so the ended player can resume.
+            if (wasEnded || mediaController.playbackState == Player.STATE_ENDED) {
+                mediaController.seekTo(firstAppendedIndex, 0L)
+                mediaController.play()
+            }
+            maybeRefillAutoplay()
+        }
+        autoplayRefillJob = job
+    }
+
+    private suspend fun clearAutoplayBlock() {
+        autoplayRefillJob?.cancel()
+        autoplayRefillJob = null
+        val current = _playbackState.value
+        if (current.autoplayStartIndex !in current.queue.indices) {
+            if (current.autoplayStartIndex != -1) {
+                _playbackState.update { it.copy(autoplayStartIndex = -1) }
+                persistQueueAsync()
+            }
+            return
+        }
+        val mediaController = if (needsPrepareOnPlay) null else ensureConnected()
+        if (mediaController != null) {
+            backgroundHydrationJob?.join()
+        }
+        val latest = _playbackState.value
+        if (latest.autoplayStartIndex !in latest.queue.indices) return
+        val mutated = QueueOrderHelper.clearAutoplay(
+            queue = latest.queue,
+            currentIndex = latest.currentIndex,
+            manualQueueCount = latest.manualQueueCount,
+            autoplayStartIndex = latest.autoplayStartIndex,
+        )
+        if (mediaController != null && !needsPrepareOnPlay) {
+            val removeStart = mutated.queue.size
+            if (removeStart < mediaController.mediaItemCount) {
+                mediaController.removeMediaItems(removeStart, mediaController.mediaItemCount)
+            }
+        }
+        _playbackState.update {
+            it.copy(
+                queue = mutated.queue,
+                currentIndex = mutated.currentIndex,
+                manualQueueCount = mutated.manualQueueCount,
+                autoplayStartIndex = -1,
+            )
+        }
+        persistQueueAsync()
     }
 
     private suspend fun ensureConnected(): MediaController? = connectMutex.withLock {
@@ -1658,6 +1963,9 @@ class MediaControllerPlaybackController @Inject constructor(
                 tracks = snapshot.queue,
                 currentIndex = snapshot.currentIndex.coerceAtLeast(0),
                 positionMs = snapshot.positionMs,
+                contextKind = snapshot.contextKind,
+                contextId = snapshot.contextId,
+                autoplayStartIndex = snapshot.autoplayStartIndex,
             )
         }
     }
@@ -1722,5 +2030,6 @@ class MediaControllerPlaybackController @Inject constructor(
         private const val MEDIA_CONTROLLER_INITIAL_BATCH_SIZE = 25
         private const val MEDIA_CONTROLLER_CHUNK_SIZE = 100
         private const val AUTO_RESUME_WINDOW_MS = 120_000L
+        private const val AUTOPLAY_FETCH_LIMIT = 30
     }
 }

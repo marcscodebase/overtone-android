@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.musicplayer.player.QueueContextKind
 
 data class SearchUiState(
     val query: String = "",
@@ -197,6 +198,8 @@ class SearchViewModel @Inject constructor(
                         tracks = playable,
                         startIndex = 0,
                         contextLabel = result.album.title,
+                        contextKind = QueueContextKind.ALBUM,
+                        contextId = result.album.id,
                     )
                 }
             }
@@ -210,6 +213,8 @@ class SearchViewModel @Inject constructor(
                         tracks = playable,
                         startIndex = 0,
                         contextLabel = result.playlist.name,
+                        contextKind = QueueContextKind.PLAYLIST,
+                        contextId = result.playlist.id,
                     )
                 }
             }

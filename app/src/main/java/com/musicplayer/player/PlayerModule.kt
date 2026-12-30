@@ -2,6 +2,8 @@ package com.musicplayer.player
 
 import com.musicplayer.core.network.wireguard.WireGuardTunnelManager
 import com.musicplayer.player.engine.JellyfinAuthHeaderInterceptor
+import com.musicplayer.player.queue.AutoplayProvider
+import com.musicplayer.player.queue.DefaultAutoplayProvider
 import com.musicplayer.player.transcoder.AndroidMediaCodecMp3Encoder
 import com.musicplayer.player.transcoder.AudioHttpFetcher
 import com.musicplayer.player.transcoder.OkHttpAudioFetcher
@@ -56,6 +58,12 @@ abstract class PlayerBindingsModule {
     abstract fun bindPlaybackController(
         impl: MediaControllerPlaybackController,
     ): PlaybackController
+
+    @Binds
+    @Singleton
+    abstract fun bindAutoplayProvider(
+        impl: DefaultAutoplayProvider,
+    ): AutoplayProvider
 
     @Binds
     @Singleton

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
+import com.musicplayer.player.QueueContextKind
 
 enum class HomeCollectionSection(val routeKey: String) {
     RECENTLY_ADDED("recently_added"),
@@ -160,6 +161,7 @@ class HomeCollectionViewModel @Inject constructor(
                 startIndex = 0,
                 shuffle = false,
                 contextLabel = "Recently Played",
+                contextKind = QueueContextKind.LIBRARY,
             )
         }
     }
@@ -172,6 +174,7 @@ class HomeCollectionViewModel @Inject constructor(
                 startIndex = 0,
                 shuffle = true,
                 contextLabel = "Recently Played",
+                contextKind = QueueContextKind.LIBRARY,
             )
         }
     }
@@ -188,6 +191,7 @@ class HomeCollectionViewModel @Inject constructor(
                 startIndex = startIdx,
                 shuffle = false,
                 contextLabel = "Recently Played",
+                contextKind = QueueContextKind.LIBRARY,
             )
         }
     }
