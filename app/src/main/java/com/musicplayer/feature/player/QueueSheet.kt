@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
@@ -97,6 +98,7 @@ fun QueueSheet(
     onMoveItem: (fromIndex: Int, toIndex: Int) -> Unit,
     onClearManualQueue: () -> Unit,
     onClearUpNext: () -> Unit,
+    onStopAutoplay: () -> Unit,
     onReshuffleQueue: () -> Unit,
     onPlayRecentTrack: (List<Track>, Int) -> Unit,
     onAddToQueue: (Track) -> Unit,
@@ -131,10 +133,11 @@ fun QueueSheet(
     val currentIndex = state.currentIndex
     val manualTracks = state.manualQueueTracks
     val contextTracks = state.contextUpNextTracks
-    val hasAnyUpNext = manualTracks.isNotEmpty() || contextTracks.isNotEmpty()
-    val allUpNextKeys = remember(manualTracks, contextTracks) {
+    val autoplayTracks = state.autoplayUpNextTracks
+    val hasAnyUpNext = manualTracks.isNotEmpty() || contextTracks.isNotEmpty() || autoplayTracks.isNotEmpty()
+    val allUpNextKeys = remember(manualTracks, contextTracks, autoplayTracks) {
         val seen = HashMap<String, Int>()
-        (manualTracks + contextTracks).map { track ->
+        (manualTracks + contextTracks + autoplayTracks).map { track ->
             val count = (seen[track.id] ?: 0) + 1
             seen[track.id] = count
             "${track.id}#$count"
@@ -402,6 +405,61 @@ fun QueueSheet(
                                             )
                                         }
                                     }
+
+                                    if (autoplayTracks.isNotEmpty()) {
+                                        item(key = "header_autoplay") {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(
+                                                        start = 20.dp,
+                                                        end = 12.dp,
+                                                        top = if (manualTracks.isNotEmpty() || contextTracks.isNotEmpty()) 14.dp else 4.dp,
+                                                        bottom = 4.dp,
+                                                    ),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Radio,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Text(
+                                                        text = stringResource(R.string.queue_autoplay),
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                    )
+                                                }
+                                                TextButton(onClick = onStopAutoplay) {
+                                                    Text(stringResource(R.string.queue_stop_autoplay))
+                                                }
+                                            }
+                                        }
+
+                                        val autoplayBaseIndex = currentIndex + 1 + manualTracks.size + contextTracks.size
+                                        val autoplayKeyOffset = manualTracks.size + contextTracks.size
+                                        itemsIndexed(
+                                            items = autoplayTracks,
+                                            key = { offset, _ -> allUpNextKeys[autoplayKeyOffset + offset] },
+                                        ) { offset, track ->
+                                            val queueIndex = autoplayBaseIndex + offset
+                                            QueueRowContent(
+                                                track = track,
+                                                isActive = false,
+                                                isDragging = false,
+                                                onClick = { onSelectIndex(queueIndex) },
+                                                onRemove = { onRemoveIndex(queueIndex) },
+                                                dragHandleModifier = Modifier,
+                                                showDragHandle = false,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -569,6 +627,7 @@ private fun QueueRowContent(
     onClick: () -> Unit,
     onRemove: (() -> Unit)?,
     dragHandleModifier: Modifier,
+    showDragHandle: Boolean = true,
 ) {
     val isLeftHanded = LocalLeftHandedMode.current
     Row(
@@ -590,7 +649,7 @@ private fun QueueRowContent(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!isActive && isLeftHanded) {
+        if (!isActive && isLeftHanded && showDragHandle) {
             Box(
                 modifier = dragHandleModifier.size(44.dp),
                 contentAlignment = Alignment.Center,
@@ -660,7 +719,7 @@ private fun QueueRowContent(
                     )
                 }
             }
-            if (!isLeftHanded) {
+            if (!isLeftHanded && showDragHandle) {
                 Box(
                     modifier = dragHandleModifier
                         .size(44.dp),

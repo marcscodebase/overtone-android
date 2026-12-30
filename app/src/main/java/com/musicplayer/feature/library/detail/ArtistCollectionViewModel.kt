@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
+import com.musicplayer.player.QueueContextKind
 
 data class ArtistCollectionUiState(
     val artist: Artist? = null,
@@ -105,14 +106,14 @@ class ArtistCollectionViewModel @Inject constructor(
     fun onPlayAll() {
         val tracks = uiState.value.playableTracks
         if (tracks.isNotEmpty()) {
-            playbackController.playTracks(tracks = tracks, startIndex = 0, shuffle = false)
+            playbackController.playTracks(tracks = tracks, startIndex = 0, shuffle = false, contextKind = QueueContextKind.ARTIST, contextId = artistId)
         }
     }
 
     fun onShuffleAll() {
         val tracks = uiState.value.playableTracks
         if (tracks.isNotEmpty()) {
-            playbackController.playTracks(tracks = tracks, startIndex = 0, shuffle = true)
+            playbackController.playTracks(tracks = tracks, startIndex = 0, shuffle = true, contextKind = QueueContextKind.ARTIST, contextId = artistId)
         }
     }
 
@@ -122,7 +123,7 @@ class ArtistCollectionViewModel @Inject constructor(
         val playable = state.playableTracks
         val startIdx = playable.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         if (playable.isNotEmpty()) {
-            playbackController.playTracks(tracks = playable, startIndex = startIdx, shuffle = false)
+            playbackController.playTracks(tracks = playable, startIndex = startIdx, shuffle = false, contextKind = QueueContextKind.ARTIST, contextId = artistId)
         }
     }
 

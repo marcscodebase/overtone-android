@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.musicplayer.player.QueueContextKind
 
 data class SmartMixUiState(
     val mixType: SmartMixType = SmartMixType.ON_REPEAT,
@@ -254,6 +255,8 @@ class SmartMixViewModel @Inject constructor(
                 startIndex = 0,
                 shuffle = false,
                 contextLabel = state.title.ifBlank { "Smart Mix" },
+                contextKind = QueueContextKind.SMART_MIX,
+                contextId = mixType.name,
             )
         }
     }
@@ -267,6 +270,8 @@ class SmartMixViewModel @Inject constructor(
                 startIndex = 0,
                 shuffle = true,
                 contextLabel = state.title.ifBlank { "Smart Mix" },
+                contextKind = QueueContextKind.SMART_MIX,
+                contextId = mixType.name,
             )
         }
     }
@@ -283,6 +288,8 @@ class SmartMixViewModel @Inject constructor(
                 startIndex = startIdx,
                 shuffle = false,
                 contextLabel = state.title.ifBlank { "Smart Mix" },
+                contextKind = QueueContextKind.SMART_MIX,
+                contextId = mixType.name,
             )
         }
     }

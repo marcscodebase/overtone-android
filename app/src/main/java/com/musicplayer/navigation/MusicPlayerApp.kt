@@ -722,6 +722,7 @@ private fun AuthenticatedShell(
             onMoveItem = playerViewModel::onMoveQueueItem,
             onClearManualQueue = playerViewModel::onClearManualQueue,
             onClearUpNext = playerViewModel::onClearUpNext,
+            onStopAutoplay = playerViewModel::onStopAutoplay,
             onReshuffleQueue = playerViewModel::onReshuffleQueue,
             onPlayRecentTrack = playerViewModel::onPlayRecentTrack,
             onAddToQueue = playerViewModel::onAddToQueue,

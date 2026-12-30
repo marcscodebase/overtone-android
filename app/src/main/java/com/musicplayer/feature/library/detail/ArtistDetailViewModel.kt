@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.musicplayer.player.QueueContextKind
 
 data class ArtistDetailUiState(
     val artistId: String = "",
@@ -124,14 +125,14 @@ class ArtistDetailViewModel @Inject constructor(
         val state = uiState.value
         val ordered = (state.playableTopTracks + state.playableTracks).distinctBy { it.id }
         if (ordered.isNotEmpty()) {
-            playbackController.playTracks(tracks = ordered, startIndex = 0, shuffle = false)
+            playbackController.playTracks(tracks = ordered, startIndex = 0, shuffle = false, contextKind = QueueContextKind.ARTIST, contextId = artistId)
         }
     }
 
     fun onShuffleAll() {
         val tracks = uiState.value.playableTracks
         if (tracks.isNotEmpty()) {
-            playbackController.playTracks(tracks = tracks, startIndex = 0, shuffle = true)
+            playbackController.playTracks(tracks = tracks, startIndex = 0, shuffle = true, contextKind = QueueContextKind.ARTIST, contextId = artistId)
         }
     }
 
@@ -141,7 +142,7 @@ class ArtistDetailViewModel @Inject constructor(
         val ordered = (state.playableTopTracks + state.playableTracks).distinctBy { it.id }
         val startIdx = ordered.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         if (ordered.isNotEmpty()) {
-            playbackController.playTracks(tracks = ordered, startIndex = startIdx, shuffle = false)
+            playbackController.playTracks(tracks = ordered, startIndex = startIdx, shuffle = false, contextKind = QueueContextKind.ARTIST, contextId = artistId)
         }
     }
 

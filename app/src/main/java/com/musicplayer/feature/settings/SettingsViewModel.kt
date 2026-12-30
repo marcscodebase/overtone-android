@@ -137,6 +137,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun onToggleAutoplay(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesDataStore.setAutoplayEnabled(enabled)
+        }
+    }
+
     fun onSelectAppearanceMode(mode: AppThemeMode) {
         viewModelScope.launch {
             preferencesDataStore.setAppearanceMode(mode)
