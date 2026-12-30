@@ -37,8 +37,8 @@ android {
         applicationId = "io.saier.overtone"
         minSdk = 31
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.3.0-beta.6"
+        versionCode = 10
+        versionName = "0.3.0-beta.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
