@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.musicplayer.player.QueueContextKind
 
 data class LibraryUiState(
     val selectedFilter: LibraryFilter? = null,
@@ -307,6 +308,7 @@ class LibraryViewModel @Inject constructor(
                     startIndex = 0,
                     shuffle = true,
                     contextLabel = contextLabel,
+                    contextKind = QueueContextKind.LIBRARY,
                 )
             }
         }

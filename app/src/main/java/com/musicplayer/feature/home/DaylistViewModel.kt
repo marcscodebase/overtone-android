@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.musicplayer.player.QueueContextKind
 
 data class DaylistUiState(
     val daylist: Daylist? = null,
@@ -99,6 +100,8 @@ class DaylistViewModel @Inject constructor(
                 startIndex = 0,
                 shuffle = false,
                 contextLabel = DAYLIST_CONTEXT_LABEL,
+                contextKind = QueueContextKind.SMART_MIX,
+                contextId = "daylist",
             )
         }
     }
@@ -111,6 +114,8 @@ class DaylistViewModel @Inject constructor(
                 startIndex = 0,
                 shuffle = true,
                 contextLabel = DAYLIST_CONTEXT_LABEL,
+                contextKind = QueueContextKind.SMART_MIX,
+                contextId = "daylist",
             )
         }
     }
@@ -127,6 +132,8 @@ class DaylistViewModel @Inject constructor(
                 startIndex = startIdx,
                 shuffle = false,
                 contextLabel = DAYLIST_CONTEXT_LABEL,
+                contextKind = QueueContextKind.SMART_MIX,
+                contextId = "daylist",
             )
         }
     }

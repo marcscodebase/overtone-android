@@ -158,6 +158,7 @@ class PlayerViewModel @Inject constructor(
     fun onMoveQueueItem(fromIndex: Int, toIndex: Int) = playbackController.moveQueueItem(fromIndex, toIndex)
     fun onClearManualQueue() = playbackController.clearManualQueue()
     fun onClearUpNext() = playbackController.clearUpNext()
+    fun onStopAutoplay() = playbackController.clearAutoplay()
     fun onReshuffleQueue() = playbackController.reshuffleQueue()
     fun onClearError() = playbackController.clearError()
 

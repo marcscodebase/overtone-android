@@ -81,6 +81,7 @@ fun SettingsRoute(
         onOpenWireGuard = onOpenWireGuard,
         onToggleOfflineMode = viewModel::onToggleOfflineMode,
         onToggleLeftHandedMode = viewModel::onToggleLeftHandedMode,
+        onToggleAutoplay = viewModel::onToggleAutoplay,
         onSelectAppearanceMode = viewModel::onSelectAppearanceMode,
         onSelectCellularBitrateCap = viewModel::onSelectCellularBitrateCap,
         onToggleAutoMatchOutputQuality = viewModel::onToggleAutoMatchOutputQuality,
@@ -108,6 +109,7 @@ fun SettingsScreen(
     onOpenWireGuard: () -> Unit,
     onToggleOfflineMode: (Boolean) -> Unit,
     onToggleLeftHandedMode: (Boolean) -> Unit,
+    onToggleAutoplay: (Boolean) -> Unit,
     onSelectAppearanceMode: (AppThemeMode) -> Unit,
     onSelectCellularBitrateCap: (CellularBitrateCap) -> Unit,
     onToggleAutoMatchOutputQuality: (Boolean) -> Unit,
@@ -622,6 +624,31 @@ fun SettingsScreen(
                         Switch(
                             checked = state.preferences.leftHandedMode,
                             onCheckedChange = onToggleLeftHandedMode,
+                        )
+                    }
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_autoplay),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_autoplay_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = state.preferences.autoplayEnabled,
+                            onCheckedChange = onToggleAutoplay,
                         )
                     }
                     if (state.pendingSyncCount > 0) {

@@ -127,6 +127,8 @@
     <string name="settings_offline_mode_subtitle">Browse cached metadata and prefer downloaded local files</string>
     <string name="settings_left_handed_mode">Left-Handed Mode</string>
     <string name="settings_left_handed_mode_subtitle">Moves fast-scroller, floating buttons, and one-handed player controls to the left side</string>
+    <string name="settings_autoplay">Autoplay</string>
+    <string name="settings_autoplay_subtitle">Play similar tracks when the queue ends</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_appearance_system">System</string>
     <string name="settings_appearance_light">Light</string>
@@ -281,6 +283,8 @@
     <string name="artist_liked_songs_empty_title">No liked songs yet</string>
     <string name="artist_liked_songs_empty_subtitle">Favorite songs by this artist will appear here.</string>
     <string name="queue_reshuffle">Reshuffle queue</string>
+    <string name="queue_autoplay">Autoplay</string>
+    <string name="queue_stop_autoplay">Stop Autoplay</string>
     <string name="library_shuffle_all">Shuffle library</string>
     <string name="daylist_title">Daylist</string>
     <string name="daylist_period_late_night">Late Night Mix</string>

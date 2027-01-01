@@ -376,6 +376,8 @@ class LibraryViewModelTest {
             startIndex: Int,
             shuffle: Boolean,
             contextLabel: String?,
+            contextKind: com.musicplayer.player.QueueContextKind?,
+            contextId: String?,
         ) {
             playTracksCalls += PlayTracksCall(tracks, startIndex, shuffle, contextLabel)
         }
@@ -390,6 +392,7 @@ class LibraryViewModelTest {
         override fun moveQueueItem(fromIndex: Int, toIndex: Int) = Unit
         override fun clearManualQueue() = Unit
         override fun clearUpNext() = Unit
+        override fun clearAutoplay() = Unit
         override fun reshuffleQueue() = Unit
         override fun updateTrackFavorite(trackId: String, isFavorite: Boolean) = Unit
         override fun togglePlayPause() = Unit

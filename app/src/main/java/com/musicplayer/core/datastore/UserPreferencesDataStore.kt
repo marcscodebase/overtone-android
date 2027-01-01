@@ -58,6 +58,7 @@ class UserPreferencesDataStore @Inject constructor(
             recentSearches = SearchHistoryCodec.decode(prefs[KEY_RECENT_SEARCHES]),
             appearanceMode = AppThemeMode.fromNameOrDefault(prefs[KEY_APPEARANCE_MODE]),
             backgroundLyricsIndexingEnabled = prefs[KEY_BACKGROUND_LYRICS_INDEXING] ?: false,
+            autoplayEnabled = prefs[KEY_AUTOPLAY_ENABLED] ?: true,
         )
     }
 
@@ -163,6 +164,10 @@ class UserPreferencesDataStore @Inject constructor(
         dataStore.edit { it[KEY_BACKGROUND_LYRICS_INDEXING] = enabled }
     }
 
+    suspend fun setAutoplayEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_AUTOPLAY_ENABLED] = enabled }
+    }
+
     suspend fun addRecentSearch(query: String) {
         if (query.isBlank()) return
         dataStore.edit { prefs ->
@@ -224,5 +229,6 @@ class UserPreferencesDataStore @Inject constructor(
         private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         private val KEY_APPEARANCE_MODE = stringPreferencesKey("appearance_mode")
         private val KEY_BACKGROUND_LYRICS_INDEXING = booleanPreferencesKey("background_lyrics_indexing_enabled")
+        private val KEY_AUTOPLAY_ENABLED = booleanPreferencesKey("autoplay_enabled")
     }
 }

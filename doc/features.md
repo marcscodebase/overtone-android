@@ -109,7 +109,11 @@ A complete, code-verified overview of all features currently implemented in **Ov
   - Swipeable 2-tab sheet (**Queue** | **Last Played** — up to 50 recent tracks with tap-to-play, Save `+`/`✓`, and overflow menu) with automatic scroll-to-top reset when switching tabs.
   - Pinned Now Playing row, priority **Next in Queue** section for manually queued tracks above **Next from \<context\>**, tap-to-jump, drag-handle reordering with haptic/elevation feedback, swipe/tap removal, `Clear` / `Clear all`, and **Reshuffle Queue** (when Shuffle is active with ≥ 2 upcoming tracks).
   - Every playable track row's overflow menu includes **Play Next**, **Add to Queue**, and **Start Instant Mix** alongside saving, downloading, and album/artist navigation.
-  - Playback queue persisted in Room and current index/position persisted in DataStore across app and service restarts.
+  - Playback queue persisted in Room and current index/position persisted in DataStore across app and service restarts (including queue context metadata and the autoplay tail boundary).
+- **Autoplay Continuation (Settings → Autoplay, on by default):**
+  - When an album, playlist, artist, mix, library queue, or manual queue finishes with repeat off, Overtone keeps playing similar tracks (Jellyfin Instant Mix seeded by the queue context or last track, local artist/genre mix fallback, then random library tracks), shuffled and deduplicated against the current queue and the last 50 played tracks.
+  - Tracks are prefetched in the background before the queue ends (batches of up to 18, refilled near the tail) and appended via `addMediaItems`, so playback continues gaplessly with a separate **Autoplay** section in the Queue sheet with per-track removal and **Stop Autoplay**.
+  - Repeat All and Repeat One never loop autoplay tracks (the autoplay tail is removed when entering a repeat mode); single-track queues and offline mode (downloaded/local tracks only) are respected; Clear Up Next clears manual, context, and autoplay sections.
 - **Now Playing Quick Actions:** Tap `"Playing from <Album>"` in the top bar to jump straight to the album, tap the track title/artist for quick album/artist navigation, and manage per-track downloads directly via the 4-state download button (Download / Cancel / Remove / Retry) beside `+`/`✓`.
 - **Synced & Plain Lyrics:**
   - Loads synced and plain lyrics from Jellyfin's Lyrics API (with a 32-entry in-memory LRU cache and multi-timestamp LRC support) with automatic offline fallback to embedded ID3v2 (`USLT`) and FLAC Vorbis (`LYRICS`) tags.

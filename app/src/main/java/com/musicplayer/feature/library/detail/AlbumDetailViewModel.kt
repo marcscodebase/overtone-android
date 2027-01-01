@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.musicplayer.player.QueueContextKind
 
 data class AlbumDetailUiState(
     val album: Album? = null,
@@ -93,14 +94,14 @@ class AlbumDetailViewModel @Inject constructor(
     fun onPlayAll() {
         val tracks = uiState.value.playableTracks
         if (tracks.isNotEmpty()) {
-            playbackController.playTracks(tracks = tracks, startIndex = 0, shuffle = false)
+            playbackController.playTracks(tracks = tracks, startIndex = 0, shuffle = false, contextKind = QueueContextKind.ALBUM, contextId = albumId)
         }
     }
 
     fun onShuffleAll() {
         val tracks = uiState.value.playableTracks
         if (tracks.isNotEmpty()) {
-            playbackController.playTracks(tracks = tracks, startIndex = 0, shuffle = true)
+            playbackController.playTracks(tracks = tracks, startIndex = 0, shuffle = true, contextKind = QueueContextKind.ALBUM, contextId = albumId)
         }
     }
 
@@ -111,7 +112,7 @@ class AlbumDetailViewModel @Inject constructor(
         val playable = state.playableTracks
         val startIdx = playable.indexOfFirst { it.id == tapped.id }.coerceAtLeast(0)
         if (playable.isNotEmpty()) {
-            playbackController.playTracks(tracks = playable, startIndex = startIdx, shuffle = false)
+            playbackController.playTracks(tracks = playable, startIndex = startIdx, shuffle = false, contextKind = QueueContextKind.ALBUM, contextId = albumId)
         }
     }
 
