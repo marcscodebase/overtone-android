@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.musicplayer.core.database.deleteUnseenLocalIds
 import com.musicplayer.core.database.entity.AlbumEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -55,8 +56,14 @@ interface AlbumDao {
     @Query("SELECT id FROM albums WHERE origin = 'LOCAL'")
     suspend fun getLocalIds(): List<String>
 
-    @Query("DELETE FROM albums WHERE origin = 'LOCAL' AND id NOT IN (:seenIds)")
-    suspend fun pruneLocalAlbums(seenIds: List<String>)
+    @Transaction
+    suspend fun pruneLocalAlbums(seenIds: List<String>) {
+        deleteUnseenLocalIds(
+            localIds = getLocalIds(),
+            seenIds = seenIds,
+            deleteIds = { chunk -> deleteByIds(chunk) },
+        )
+    }
 
     @Query("DELETE FROM albums")
     suspend fun clearAll()

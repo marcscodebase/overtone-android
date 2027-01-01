@@ -14,6 +14,7 @@ import androidx.media3.session.SessionToken
 import com.musicplayer.core.common.AppDispatcher
 import com.musicplayer.core.common.ApplicationScope
 import com.musicplayer.core.common.Dispatcher
+import com.musicplayer.core.common.collectWithRetry
 import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.AudioOutputType
 import com.musicplayer.core.model.StreamQualitySelection
@@ -33,9 +34,9 @@ import com.musicplayer.player.queue.QueueOrderHelper
 import com.musicplayer.player.queue.QueuePersistenceManager
 import com.musicplayer.player.service.MusicPlaybackService
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -154,7 +155,7 @@ class MediaControllerPlaybackController @Inject constructor(
 
     init {
         appScope.launch {
-            networkMonitor.networkState.collect { netState ->
+            networkMonitor.networkState.collectWithRetry { netState ->
                 if (netState.isConnected) {
                     syncRepository.flushPendingSyncActions()
                 }
@@ -166,7 +167,7 @@ class MediaControllerPlaybackController @Inject constructor(
             preferencesDataStore.userPreferences
                 .map { it.autoplayEnabled }
                 .distinctUntilChanged()
-                .collect { enabled ->
+                .collectWithRetry { enabled ->
                     val wasEnabled = autoplayEnabled
                     autoplayEnabled = enabled
                     if (!enabled) {
@@ -192,7 +193,7 @@ class MediaControllerPlaybackController @Inject constructor(
                 }
                 .distinctUntilChanged()
                 .drop(1)
-                .collect {
+                .collectWithRetry {
                     applyStreamQuality(
                         selection = StreamQualitySelection.AUTO,
                         showFeedback = false,
@@ -202,7 +203,7 @@ class MediaControllerPlaybackController @Inject constructor(
         // Immediately cancel any pending route-drop auto-resume and guard against race-induced
         // restarts whenever an external audio output (e.g. car Bluetooth) disconnects to speaker.
         appScope.launch(mainDispatcher) {
-            audioOutputMonitor.externalDisconnectToSpeakerEvents.collect {
+            audioOutputMonitor.externalDisconnectToSpeakerEvents.collectWithRetry {
                 pendingAutoResumeAfterRouteDrop = false
                 routeDropOutputType = null
                 lastPlayWhenReadyForRemote = false
@@ -226,12 +227,12 @@ class MediaControllerPlaybackController @Inject constructor(
                         old.second == new.second &&
                         old.third.preferenceKey == new.third.preferenceKey
                 }
-                .collect { (isConnected, _, activeDevice) ->
+                .collectWithRetry { (isConnected, _, activeDevice) ->
                     val prevType = previousOutputType
                     previousOutputType = activeDevice.type
                     if (isInitialEmission) {
                         isInitialEmission = false
-                        return@collect
+                        return@collectWithRetry
                     }
                     if (isConnected && sessionQualitySelection == StreamQualitySelection.AUTO) {
                         if (PlaybackAutoResumePolicy.shouldDebounceOutputQualitySync(prevType, activeDevice.type)) {
@@ -253,7 +254,7 @@ class MediaControllerPlaybackController @Inject constructor(
         appScope.launch {
             wireGuardTunnelManager.routingReadyGeneration
                 .drop(1)
-                .collect {
+                .collectWithRetry {
                     recoverPlaybackForRouteChange()
                 }
         }
@@ -369,35 +370,41 @@ class MediaControllerPlaybackController @Inject constructor(
         if (hasRestoredQueue) return
         hasRestoredQueue = true
         appScope.launch(mainDispatcher) {
-            if (_playbackState.value.queue.isNotEmpty()) return@launch
-            val snapshot = queuePersistenceManager.restoreQueue() ?: return@launch
-            if (_playbackState.value.queue.isNotEmpty()) return@launch
+            try {
+                if (_playbackState.value.queue.isNotEmpty()) return@launch
+                val snapshot = queuePersistenceManager.restoreQueue() ?: return@launch
+                if (_playbackState.value.queue.isNotEmpty()) return@launch
 
-            pendingRestoreIndex = snapshot.currentIndex
-            pendingRestorePositionMs = snapshot.positionMs
-            needsPrepareOnPlay = true
-            autoplayDismissed = false
-            autoplayExhausted = false
+                pendingRestoreIndex = snapshot.currentIndex
+                pendingRestorePositionMs = snapshot.positionMs
+                needsPrepareOnPlay = true
+                autoplayDismissed = false
+                autoplayExhausted = false
 
-            val activeTrack = snapshot.tracks.getOrNull(snapshot.currentIndex)
-            val activeResolved = activeTrack?.let { streamUrlResolver.resolve(it, sessionQualitySelection) }
-            if (activeTrack != null && activeResolved != null) {
-                resolvedSourcesByTrackId[activeTrack.id] = activeResolved
-            }
-            _playbackState.update {
-                it.copy(
-                    queue = snapshot.tracks,
-                    currentIndex = snapshot.currentIndex,
-                    currentTrack = activeTrack,
-                    positionMs = snapshot.positionMs,
-                    durationMs = activeTrack?.durationMs ?: 0L,
-                    isLocalPlayback = activeResolved?.isLocal ?: (activeTrack?.isDownloaded == true),
-                    transcodedBitrateKbps = activeResolved?.transcodedBitrateKbps,
-                    streamQualitySelection = sessionQualitySelection,
-                    contextKind = snapshot.contextKind,
-                    contextId = snapshot.contextId,
-                    autoplayStartIndex = snapshot.autoplayStartIndex,
-                )
+                val activeTrack = snapshot.tracks.getOrNull(snapshot.currentIndex)
+                val activeResolved = activeTrack?.let { streamUrlResolver.resolve(it, sessionQualitySelection) }
+                if (activeTrack != null && activeResolved != null) {
+                    resolvedSourcesByTrackId[activeTrack.id] = activeResolved
+                }
+                _playbackState.update {
+                    it.copy(
+                        queue = snapshot.tracks,
+                        currentIndex = snapshot.currentIndex,
+                        currentTrack = activeTrack,
+                        positionMs = snapshot.positionMs,
+                        durationMs = activeTrack?.durationMs ?: 0L,
+                        isLocalPlayback = activeResolved?.isLocal ?: (activeTrack?.isDownloaded == true),
+                        transcodedBitrateKbps = activeResolved?.transcodedBitrateKbps,
+                        streamQualitySelection = sessionQualitySelection,
+                        contextKind = snapshot.contextKind,
+                        contextId = snapshot.contextId,
+                        autoplayStartIndex = snapshot.autoplayStartIndex,
+                    )
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // A corrupt or unreadable persisted queue must not crash startup.
             }
         }
     }

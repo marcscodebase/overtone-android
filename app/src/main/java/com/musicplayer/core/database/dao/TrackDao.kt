@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.musicplayer.core.database.deleteUnseenLocalIds
 import com.musicplayer.core.database.entity.TrackEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -37,8 +38,14 @@ interface TrackDao {
         }
     }
 
-    @Query("DELETE FROM tracks WHERE origin = 'LOCAL' AND id NOT IN (:seenIds)")
-    suspend fun pruneLocalTracks(seenIds: List<String>)
+    @Transaction
+    suspend fun pruneLocalTracks(seenIds: List<String>) {
+        deleteUnseenLocalIds(
+            localIds = getLocalIds(),
+            seenIds = seenIds,
+            deleteIds = { chunk -> deleteByIds(chunk) },
+        )
+    }
 
     @Query("SELECT * FROM tracks WHERE albumId = :albumId ORDER BY COALESCE(discNumber, 1) ASC, COALESCE(trackNumber, 0) ASC, title COLLATE NOCASE ASC")
     fun observeByAlbum(albumId: String): Flow<List<TrackEntity>>

@@ -3,6 +3,7 @@ package com.musicplayer.core.network.wireguard
 import com.musicplayer.core.common.AppDispatcher
 import com.musicplayer.core.common.ApplicationScope
 import com.musicplayer.core.common.Dispatcher
+import com.musicplayer.core.common.collectWithRetry
 import com.musicplayer.core.datastore.AuthSessionStore
 import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.datastore.WireGuardConfigStore
@@ -12,6 +13,7 @@ import com.musicplayer.core.model.WireGuardMode
 import com.musicplayer.core.model.WireGuardRuntimeStatus
 import com.musicplayer.core.model.WireGuardTunnelState
 import com.musicplayer.core.network.NetworkMonitor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -205,7 +207,9 @@ class WireGuardTunnelManager @Inject constructor(
                 )
             }
                 .distinctUntilChanged()
-                .collect { trigger ->
+                .collectWithRetry(onError = {
+                    markRoutingError(_status.value.mode)
+                }) { trigger ->
                     val networkChanged = previousNetworkHandle != null &&
                         previousNetworkHandle != trigger.networkHandle
                     val configChanged = previousConfig != null && previousConfig != trigger.config
@@ -218,18 +222,36 @@ class WireGuardTunnelManager @Inject constructor(
                     // NET_CAPABILITY_VALIDATED flipped from false -> true on the same interface.
                     val forceRestart = networkChanged || configChanged
 
-                    syncRoutingInternal(
-                        config = trigger.config,
-                        mode = trigger.mode,
-                        isNetworkConnected = trigger.isConnected,
-                        isMetered = trigger.isMetered,
-                        networkHandle = trigger.networkHandle,
-                        serverUrl = trigger.serverUrl ?: pendingTargetServerUrl,
-                        expectedServerId = trigger.serverId,
-                        forceRestart = forceRestart,
-                    )
+                    try {
+                        syncRoutingInternal(
+                            config = trigger.config,
+                            mode = trigger.mode,
+                            isNetworkConnected = trigger.isConnected,
+                            isMetered = trigger.isMetered,
+                            networkHandle = trigger.networkHandle,
+                            serverUrl = trigger.serverUrl ?: pendingTargetServerUrl,
+                            expectedServerId = trigger.serverId,
+                            forceRestart = forceRestart,
+                        )
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Throwable) {
+                        markRoutingError(trigger.mode)
+                        scheduleErrorRecoveryRetry()
+                    }
                 }
         }
+    }
+
+    private fun markRoutingError(mode: WireGuardMode) {
+        val proxy = activeProxy
+        _status.value = _status.value.copy(
+            state = WireGuardTunnelState.ERROR,
+            mode = mode,
+            isRoutingThroughTunnel = proxy != null,
+            proxyPort = proxy?.port,
+            errorMessage = "WireGuard routing failed",
+        )
     }
 
     private data class RoutingTrigger(
@@ -259,14 +281,20 @@ class WireGuardTunnelManager @Inject constructor(
      */
     fun shouldFailClosedForAlwaysMode(): Boolean {
         if (!initialRoutingEvaluated) {
-            runCatching {
+            val evaluated = runCatching {
                 runBlocking {
                     withTimeoutOrNull(STARTUP_AWAIT_TIMEOUT_MS) {
                         val mode = preferencesDataStore.userPreferences.first().wireGuardMode
                         val config = configStore.getConfig()
                         alwaysModeRequiresTunnel = mode == WireGuardMode.ALWAYS && config != null
-                    }
+                        true
+                    } ?: false
                 }
+            }.getOrDefault(false)
+            if (!evaluated) {
+                // Routing mode/config could not be determined: fail closed instead of risking
+                // direct traffic in a potentially configured ALWAYS tunnel.
+                return true
             }
         }
         if (alwaysModeRequiresTunnel && activeProxy == null) {
@@ -694,14 +722,20 @@ class WireGuardTunnelManager @Inject constructor(
             errorRetryJob = appScope.launch(ioDispatcher) {
                 for (delayMs in ERROR_RECOVERY_DELAYS_MS) {
                     delay(delayMs)
-                    if (_status.value.state != WireGuardTunnelState.ERROR) return@launch
-                    val net = networkMonitor.currentNetworkState()
-                    if (!net.isConnected) return@launch
-                    val mode = preferencesDataStore.userPreferences.first().wireGuardMode
-                    val config = configStore.getConfig()
-                    if (config == null || mode == WireGuardMode.OFF) return@launch
-                    syncRoutingNow(forceRestart = true)
-                    if (_status.value.state != WireGuardTunnelState.ERROR) return@launch
+                    try {
+                        if (_status.value.state != WireGuardTunnelState.ERROR) return@launch
+                        val net = networkMonitor.currentNetworkState()
+                        if (!net.isConnected) return@launch
+                        val mode = preferencesDataStore.userPreferences.first().wireGuardMode
+                        val config = configStore.getConfig()
+                        if (config == null || mode == WireGuardMode.OFF) return@launch
+                        syncRoutingNow(forceRestart = true)
+                        if (_status.value.state != WireGuardTunnelState.ERROR) return@launch
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Throwable) {
+                        // Keep the scheduled recovery attempts going; the next attempt may succeed.
+                    }
                 }
             }
         }

@@ -11,12 +11,15 @@ import com.musicplayer.core.model.WireGuardTunnelState
 import com.musicplayer.core.network.NetworkMonitor
 import com.musicplayer.core.network.NetworkState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -29,6 +32,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.net.Proxy
 import java.net.URI
 import java.util.Base64
@@ -124,6 +128,40 @@ class WireGuardTunnelManagerTest {
             assertEquals(1, nativeEngine.stopCount)
         } finally {
             appScope.cancel()
+        }
+    }
+
+    @Test
+    fun `always mode fails closed when routing config cannot be read`() = runBlocking {
+        val prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val prefsStore = UserPreferencesDataStore(
+                PreferenceDataStoreFactory.create(scope = prefsScope) {
+                    File(tempFolder.root, "wg_fail_closed.preferences_pb")
+                },
+            )
+            val failingConfigStore = object : WireGuardConfigStore {
+                override val config: Flow<WireGuardConfig?> = flow { throw IOException("config read failed") }
+                override suspend fun getConfig(): WireGuardConfig? = throw IOException("config read failed")
+                override suspend fun saveConfig(config: WireGuardConfig) = Unit
+                override suspend fun clearConfig() = Unit
+            }
+            val manager = WireGuardTunnelManager(
+                nativeEngine = FakeNativeEngine(),
+                configStore = failingConfigStore,
+                preferencesDataStore = prefsStore,
+                authSessionStore = FakeAuthSessionStore("http://192.168.178.50:8096"),
+                networkMonitor = FakeNetworkMonitor(
+                    NetworkState(isConnected = true, isUnmetered = true, networkHandle = 101L),
+                ),
+                directProber = FakeDirectProber(directReachable = true, resolvedIp = "203.0.113.5"),
+                appScope = prefsScope,
+                ioDispatcher = Dispatchers.IO,
+            )
+
+            assertTrue(manager.shouldFailClosedForAlwaysMode())
+        } finally {
+            prefsScope.cancel()
         }
     }
 

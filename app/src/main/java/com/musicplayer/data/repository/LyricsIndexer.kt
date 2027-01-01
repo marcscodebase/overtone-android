@@ -2,6 +2,7 @@ package com.musicplayer.data.repository
 
 import com.musicplayer.core.common.AppDispatcher
 import com.musicplayer.core.common.Dispatcher
+import com.musicplayer.core.common.collectWithRetry
 import com.musicplayer.core.database.dao.LyricsCacheDao
 import com.musicplayer.core.datastore.UserPreferencesDataStore
 import com.musicplayer.core.model.LyricsIndexProgress
@@ -57,14 +58,20 @@ class LyricsIndexer @Inject constructor(
     init {
         // Ensure upgraded v7 cached lyrics are indexed locally regardless of opt-in/network.
         scope.launch {
-            lyricsRepository.backfillLegacyPlainText()
+            try {
+                lyricsRepository.backfillLegacyPlainText()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Best-effort legacy backfill.
+            }
         }
         scope.launch {
             combine(
                 lyricsCacheDao.observeIndexedCount(),
                 lyricsCacheDao.observeEligibleLyricsCount(),
             ) { indexed, eligible -> indexed to eligible }
-                .collect { (indexed, eligible) ->
+                .collectWithRetry { (indexed, eligible) ->
                     _progress.update { it.copy(indexedCount = indexed, eligibleCount = eligible) }
                 }
         }
@@ -75,12 +82,12 @@ class LyricsIndexer @Inject constructor(
                     .distinctUntilChanged(),
                 networkMonitor.networkState,
             ) { (enabled, offlineMode), network -> Triple(enabled, offlineMode, network) }
-                .collect { (enabled, offlineMode, network) ->
+                .collectWithRetry { (enabled, offlineMode, network) ->
                     val canUseNetwork = !offlineMode && network.isConnected && !network.isMetered
                     var shouldShowNetworkPaused = false
                     synchronized(workerLock) {
-                        if (!enabled && !manualStartRequested) return@collect
-                        if (userPaused) return@collect
+                        if (!enabled && !manualStartRequested) return@collectWithRetry
+                        if (userPaused) return@collectWithRetry
                         if (canUseNetwork) {
                             startWorkerLocked()
                         } else {
@@ -122,28 +129,36 @@ class LyricsIndexer @Inject constructor(
             }
             _progress.update { it.copy(lastError = null) }
             pendingStartJob = scope.launch {
-                val prefs = preferencesDataStore.userPreferences.first()
-                if (!isManual && !prefs.backgroundLyricsIndexingEnabled) {
-                    return@launch
-                }
-                val network = networkMonitor.networkState.value
-                val canUseNetwork = !prefs.offlineModeEnabled &&
-                    network.isConnected &&
-                    !network.isMetered
-                synchronized(workerLock) {
-                    if (lifecycleGeneration.get() != token ||
-                        userPaused ||
-                        (isManual && !manualStartRequested)
-                    ) {
+                try {
+                    val prefs = preferencesDataStore.userPreferences.first()
+                    if (!isManual && !prefs.backgroundLyricsIndexingEnabled) {
                         return@launch
                     }
-                    if (!canUseNetwork) {
-                        _progress.update {
-                            it.copy(isRunning = false, isPausedForNetwork = true)
+                    val network = networkMonitor.networkState.value
+                    val canUseNetwork = !prefs.offlineModeEnabled &&
+                        network.isConnected &&
+                        !network.isMetered
+                    synchronized(workerLock) {
+                        if (lifecycleGeneration.get() != token ||
+                            userPaused ||
+                            (isManual && !manualStartRequested)
+                        ) {
+                            return@launch
                         }
-                        return@launch
+                        if (!canUseNetwork) {
+                            _progress.update {
+                                it.copy(isRunning = false, isPausedForNetwork = true)
+                            }
+                            return@launch
+                        }
+                        startWorkerLocked()
                     }
-                    startWorkerLocked()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    _progress.update {
+                        it.copy(isRunning = false, lastError = "Lyrics indexing failed")
+                    }
                 }
             }
         }
@@ -217,16 +232,22 @@ class LyricsIndexer @Inject constructor(
                 _progress.update { it.copy(lastError = "Could not clear lyrics index") }
             } finally {
                 refreshCounts()
-                val shouldResume = synchronized(workerLock) {
-                    lifecycleGeneration.get() == clearToken
-                }
-                if (shouldResume) {
-                    val prefs = preferencesDataStore.userPreferences.first()
-                    if (prefs.backgroundLyricsIndexingEnabled &&
-                        synchronized(workerLock) { lifecycleGeneration.get() == clearToken }
-                    ) {
-                        resumeIfEnabled()
+                try {
+                    val shouldResume = synchronized(workerLock) {
+                        lifecycleGeneration.get() == clearToken
                     }
+                    if (shouldResume) {
+                        val prefs = preferencesDataStore.userPreferences.first()
+                        if (prefs.backgroundLyricsIndexingEnabled &&
+                            synchronized(workerLock) { lifecycleGeneration.get() == clearToken }
+                        ) {
+                            resumeIfEnabled()
+                        }
+                    }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    // Keep the cleared index; auto-resume will retry on next app start.
                 }
             }
         }
@@ -338,9 +359,9 @@ class LyricsIndexer @Inject constructor(
                         lyricsRepository.fetchAndIndexLyrics(trackId)
                     } catch (cancellation: CancellationException) {
                         throw cancellation
-                    } catch (t: Throwable) {
+                    } catch (_: Throwable) {
                         _progress.update {
-                            it.copy(lastError = t.message ?: "Failed to index lyrics")
+                            it.copy(lastError = "Failed to index lyrics")
                         }
                         false
                     }
@@ -368,11 +389,11 @@ class LyricsIndexer @Inject constructor(
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             _progress.update {
                 it.copy(
                     isRunning = false,
-                    lastError = t.message ?: "Lyrics indexing failed",
+                    lastError = "Lyrics indexing failed",
                 )
             }
         } finally {

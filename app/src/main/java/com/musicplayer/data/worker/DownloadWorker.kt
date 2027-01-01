@@ -297,11 +297,11 @@ class DownloadWorker @AssistedInject constructor(
                 )
                 Result.failure()
             }
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             downloadDao.updateStatus(
                 trackId,
                 DownloadStatus.FAILED,
-                t.message ?: "Download failed",
+                "Download failed",
             )
             Result.failure()
         } finally {

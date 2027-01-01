@@ -754,7 +754,7 @@ class JellyfinLibraryRepository @Inject constructor(
             } catch (io: IOException) {
                 AppResult.Error(AppError.Network("Could not sync library while offline", io))
             } catch (t: Throwable) {
-                AppResult.Error(AppError.Unknown(t.message ?: "Failed to sync Jellyfin library", t))
+                AppResult.Error(AppError.Unknown("Failed to sync Jellyfin library", t))
             } finally {
                 _isSyncing.value = false
             }
@@ -782,7 +782,7 @@ class JellyfinLibraryRepository @Inject constructor(
             } catch (io: IOException) {
                 AppResult.Error(AppError.Network("Could not sync playlists", io))
             } catch (t: Throwable) {
-                AppResult.Error(AppError.Unknown(t.message ?: "Failed to sync playlists", t))
+                AppResult.Error(AppError.Unknown("Failed to sync playlists", t))
             }
         }
     }
@@ -863,7 +863,7 @@ class JellyfinLibraryRepository @Inject constructor(
             } catch (io: IOException) {
                 AppResult.Error(AppError.Network("Could not sync library while offline", io))
             } catch (t: Throwable) {
-                AppResult.Error(AppError.Unknown(t.message ?: "Failed to sync Jellyfin library", t))
+                AppResult.Error(AppError.Unknown("Failed to sync Jellyfin library", t))
             } finally {
                 _isSyncing.value = false
             }
@@ -930,7 +930,7 @@ class JellyfinLibraryRepository @Inject constructor(
             } catch (io: IOException) {
                 AppResult.Error(AppError.Network("Unable to refresh playlist tracks", io))
             } catch (t: Throwable) {
-                AppResult.Error(AppError.Unknown(t.message ?: "Failed to load playlist tracks", t))
+                AppResult.Error(AppError.Unknown("Failed to load playlist tracks", t))
             }
         }
 

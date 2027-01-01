@@ -5,6 +5,7 @@ import com.musicplayer.core.common.AppError
 import com.musicplayer.core.common.AppResult
 import com.musicplayer.core.common.Dispatcher
 import com.musicplayer.core.database.dao.AlbumDao
+import com.musicplayer.core.database.chunkedForSqlite
 import com.musicplayer.core.database.dao.ArtistDao
 import com.musicplayer.core.database.dao.PendingSyncActionDao
 import com.musicplayer.core.database.dao.TrackDao
@@ -273,7 +274,9 @@ class JellyfinSyncRepository @Inject constructor(
                     if (payloadId.equals(normalizedTarget, ignoreCase = true)) action.id else null
                 }
             if (matchingIds.isNotEmpty()) {
-                pendingSyncActionDao.deleteByIds(matchingIds)
+                matchingIds.chunkedForSqlite().forEach { chunk ->
+                    pendingSyncActionDao.deleteByIds(chunk)
+                }
             }
         }
     }

@@ -7,6 +7,7 @@ import com.musicplayer.core.database.MusicPlayerDatabase
 import com.musicplayer.core.database.dao.AlbumDao
 import com.musicplayer.core.database.dao.ArtistDao
 import com.musicplayer.core.database.dao.DownloadDao
+import com.musicplayer.core.database.chunkedForSqlite
 import com.musicplayer.core.database.dao.TrackDao
 import com.musicplayer.core.database.entity.AlbumEntity
 import com.musicplayer.core.database.entity.ArtistEntity
@@ -119,7 +120,11 @@ class MediaStoreReconciler @Inject constructor(
                 .filterNot { mediaStoreAudioWriter.exists(it.localUri) }
                 .map { it.id }
             if (missingLocalIds.isNotEmpty()) {
-                trackDao.deleteByIds(missingLocalIds)
+                database.withTransaction {
+                    missingLocalIds.chunkedForSqlite().forEach { chunk ->
+                        trackDao.deleteByIds(chunk)
+                    }
+                }
             }
             val remainingLocal = existingLocalTracks.filterNot { it.id in missingLocalIds }
             pruneLocalRows(
@@ -443,7 +448,10 @@ class MediaStoreReconciler @Inject constructor(
 
     private suspend fun mergeLocalAlbums(albums: List<AlbumEntity>): List<AlbumEntity> {
         if (albums.isEmpty()) return albums
-        val existing = albumDao.getByIds(albums.map { it.id }).associateBy { it.id }
+        val existing = albums.map { it.id }
+            .chunkedForSqlite()
+            .flatMap { albumDao.getByIds(it) }
+            .associateBy { it.id }
         return albums.map { album ->
             val current = existing[album.id] ?: return@map album
             album.copy(isFavorite = false, dateAdded = current.dateAdded)
@@ -452,7 +460,10 @@ class MediaStoreReconciler @Inject constructor(
 
     private suspend fun mergeLocalArtists(artists: List<ArtistEntity>): List<ArtistEntity> {
         if (artists.isEmpty()) return artists
-        val existing = artistDao.getByIds(artists.map { it.id }).associateBy { it.id }
+        val existing = artists.map { it.id }
+            .chunkedForSqlite()
+            .flatMap { artistDao.getByIds(it) }
+            .associateBy { it.id }
         return artists.map { artist ->
             val current = existing[artist.id] ?: return@map artist
             artist.copy(isFavorite = false)
